@@ -1,27 +1,37 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { goToCheckout, redirectToCheckout } from '../../src/lib/stripe'
+import { __resetDeviceCollectionForTests } from '../../src/lib/kountDevice'
+
+// goToCheckout waits (bounded) for Kount device data collection, which first
+// asks the server whether collection is enabled; here it is off.
+const collectionOff = () => vi.fn().mockResolvedValue({ ok: true, json: async () => ({ enabled: false }) })
 
 describe('goToCheckout', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    __resetDeviceCollectionForTests()
   })
 
-  it('navigates to the hosted Checkout Session URL', () => {
+  it('navigates to the hosted Checkout Session URL', async () => {
     const assign = vi.fn()
     vi.stubGlobal('window', { location: { assign } })
-    goToCheckout({ sessionId: 'cs_test_123', url: 'https://checkout.stripe.com/c/pay/cs_test_123' })
+    vi.stubGlobal('fetch', collectionOff())
+    await goToCheckout({ sessionId: 'cs_test_123', url: 'https://checkout.stripe.com/c/pay/cs_test_123' })
     expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_test_123')
   })
 
-  it('throws when the session has no URL', () => {
-    vi.stubGlobal('window', { location: { assign: vi.fn() } })
-    expect(() => goToCheckout({ sessionId: 'cs_test_123' })).toThrow(/Checkout is unavailable/)
+  it('throws when the session has no URL', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('window', { location: { assign } })
+    await expect(goToCheckout({ sessionId: 'cs_test_123' })).rejects.toThrow(/Checkout is unavailable/)
+    expect(assign).not.toHaveBeenCalled()
   })
 })
 
 describe('redirectToCheckout', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    __resetDeviceCollectionForTests()
   })
 
   it('creates a session for the price and navigates to its URL', async () => {
