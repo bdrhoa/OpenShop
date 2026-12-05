@@ -84,8 +84,38 @@ export function buildCartCheckoutMetadata(items) {
   return metadata
 }
 
+/**
+ * Fraud screening (Kount, post-authorization): the card is authorized on the
+ * hosted page and captured only after a decision. Metadata stays within
+ * Stripe's 50-key limit (cart metadata reserves room for these two keys only
+ * when it is below the limit).
+ */
+function applyScreeningOptions(params, options) {
+  if (!options.fraudScreening) return params
+  const metadata = { ...(params.metadata || {}) }
+  const extra = { [options.screeningFlagKey]: '1' }
+  if (options.deviceSessionId) extra.kount_device_session = options.deviceSessionId
+  for (const [k, v] of Object.entries(extra)) {
+    if (Object.keys(metadata).length < STRIPE_METADATA_KEY_LIMIT || k in metadata) metadata[k] = v
+  }
+  return {
+    ...params,
+    metadata,
+    payment_intent_data: {
+      ...(params.payment_intent_data || {}),
+      capture_method: 'manual',
+      metadata: { [options.screeningFlagKey]: '1' },
+    },
+  }
+}
+
+/** Stripe request options as trailing args (none when there are none). */
+function requestOptions(options) {
+  return options.idempotencyKey ? [{ idempotencyKey: options.idempotencyKey }] : []
+}
+
 export class StripeService {
-  constructor(secretKey, siteUrl) {
+  constructor(secretKey, siteUrl, { client } = {}) {
     this.secretKey = secretKey
     this.isConfigured = isStripeConfigured(secretKey)
     this.isLocalNoNetwork = secretKey === LOCAL_NO_NETWORK_STRIPE_KEY
@@ -93,7 +123,8 @@ export class StripeService {
     // config.authenticator provided"), which previously surfaced as a 500 on
     // every product write. Skip the client entirely when unconfigured; the
     // methods below no-op and checkout refuses with a clear message.
-    this.stripe = this.isConfigured ? new Stripe(secretKey) : null
+    // `client` lets tests inject a Stripe double.
+    this.stripe = client || (this.isConfigured ? new Stripe(secretKey) : null)
     this.siteUrl = siteUrl
   }
 
@@ -219,9 +250,9 @@ export class StripeService {
   /**
    * Create checkout session for single item
    */
-  async createCheckoutSession(priceId) {
+  async createCheckoutSession(priceId, options = {}) {
     this.assertCheckoutAvailable()
-    return await this.stripe.checkout.sessions.create({
+    return await this.stripe.checkout.sessions.create(applyScreeningOptions({
       payment_method_types: ['card'],
       line_items: [{ price: priceId, quantity: 1 }],
       mode: 'payment',
@@ -231,13 +262,13 @@ export class StripeService {
       billing_address_collection: 'required',
       success_url: `${this.siteUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${this.siteUrl}/`,
-    })
+    }, options), ...requestOptions(options))
   }
 
   /**
    * Create checkout session for cart
    */
-  async createCartCheckoutSession(items) {
+  async createCartCheckoutSession(items, options = {}) {
     this.assertCheckoutAvailable()
     const lineItems = items.map(item => {
       // When using price IDs, you cannot set description, name, images, etc. directly
@@ -254,7 +285,7 @@ export class StripeService {
       return lineItem
     })
 
-    return await this.stripe.checkout.sessions.create({
+    return await this.stripe.checkout.sessions.create(applyScreeningOptions({
       payment_method_types: ['card'],
       line_items: lineItems,
       mode: 'payment',
@@ -265,7 +296,7 @@ export class StripeService {
       success_url: `${this.siteUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${this.siteUrl}/`,
       metadata: buildCartCheckoutMetadata(items),
-    })
+    }, options), ...requestOptions(options))
   }
 
   /**
@@ -280,6 +311,7 @@ export class StripeService {
       currency: session.currency,
       customer_email: session.customer_details?.email,
       payment_status: session.payment_status,
+      status: session.status,
       created: session.created
     }
   }
@@ -320,6 +352,64 @@ export class StripeService {
     return await this.stripe.paymentIntents.retrieve(paymentIntentId, {
       expand: ['shipping']
     })
+  }
+
+  // ---- Fraud screening (post-authorization) payment operations ----------
+
+  async retrieveCheckoutSessionRaw(sessionId) {
+    this.assertCheckoutAvailable()
+    return await this.stripe.checkout.sessions.retrieve(sessionId)
+  }
+
+  /** PaymentIntent with the card details screening needs. */
+  async retrievePaymentIntentForScreening(paymentIntentId) {
+    this.assertCheckoutAvailable()
+    const pi = await this.stripe.paymentIntents.retrieve(paymentIntentId, {
+      expand: ['payment_method', 'latest_charge'],
+    })
+    let paymentMethod = pi.payment_method && typeof pi.payment_method === 'object' ? pi.payment_method : null
+    if (!paymentMethod && typeof pi.payment_method === 'string' && this.stripe.paymentMethods?.retrieve) {
+      paymentMethod = await this.stripe.paymentMethods.retrieve(pi.payment_method).catch(() => null)
+    }
+    let charge = pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null
+    if (!charge && typeof pi.latest_charge === 'string' && this.stripe.charges?.retrieve) {
+      charge = await this.stripe.charges.retrieve(pi.latest_charge).catch(() => null)
+    }
+    return { paymentIntent: pi, paymentMethod, charge }
+  }
+
+  async capturePaymentIntent(paymentIntentId, idempotencyKey) {
+    return await this.stripe.paymentIntents.capture(paymentIntentId, {}, { idempotencyKey })
+  }
+
+  async cancelPaymentIntent(paymentIntentId, idempotencyKey) {
+    return await this.stripe.paymentIntents.cancel(paymentIntentId, {}, { idempotencyKey })
+  }
+
+  async createRefund(params, idempotencyKey) {
+    return await this.stripe.refunds.create(params, { idempotencyKey })
+  }
+
+  async retrieveRefund(refundId) {
+    return await this.stripe.refunds.retrieve(refundId)
+  }
+
+  /** Find the Checkout Session that owns a PaymentIntent (Stripe list filter). */
+  async findCheckoutSessionIdByPaymentIntent(paymentIntentId) {
+    const list = await this.stripe.checkout.sessions.list({ payment_intent: paymentIntentId, limit: 1 })
+    return list?.data?.[0]?.id || null
+  }
+
+  /** Verify and parse a Stripe webhook (Web Crypto provider for Workers). */
+  async constructWebhookEvent(rawBody, signature, secret) {
+    const stripe = this.stripe || new Stripe('sk_unused_for_webhook_verification')
+    return await stripe.webhooks.constructEventAsync(
+      rawBody,
+      signature,
+      secret,
+      undefined,
+      Stripe.createSubtleCryptoProvider(),
+    )
   }
 
   /**

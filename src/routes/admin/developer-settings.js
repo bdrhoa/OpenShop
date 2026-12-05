@@ -17,6 +17,7 @@ import {
   DeveloperSettingsService,
   hashPassword,
 } from '../../services/DeveloperSettingsService.js'
+import { getKountStatus } from '../../services/KountService.js'
 
 const router = new Hono()
 
@@ -51,7 +52,7 @@ async function verifyCurrentAdminPassword(c, currentPassword) {
 // set, and whether it came from settings or the environment.
 router.get('/', asyncHandler(async (c) => {
   const service = new DeveloperSettingsService(getKVNamespace(c.env))
-  return c.json({ fields: await service.getPublicView(c.env) })
+  return c.json({ fields: await service.getPublicView(c.env), kount: await getKountStatus(c.env) })
 }))
 
 // Update non-password settings. An empty string clears an override.
@@ -63,7 +64,7 @@ router.put('/', asyncHandler(async (c) => {
 
   const service = new DeveloperSettingsService(getKVNamespace(c.env))
   await service.update(updates)
-  return c.json({ fields: await service.getPublicView(c.env) })
+  return c.json({ fields: await service.getPublicView(c.env), kount: await getKountStatus(c.env) })
 }))
 
 // Change the admin password.

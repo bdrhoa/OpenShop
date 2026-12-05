@@ -137,6 +137,11 @@ This URL is used for:
 
 ## Optional Features
 
+### Kount fraud screening
+
+Set `KOUNT_CLIENT_ID`, `KOUNT_API_KEY` (secret), `KOUNT_WEBHOOK_PUBLIC_KEY` and `STRIPE_WEBHOOK_SECRET` (secret), plus optional `KOUNT_ENVIRONMENT` (`SANDBOX`), `KOUNT_MAX_RETRIES` (`2`), `KOUNT_FALLBACK_DECISION` (`APPROVE`). All are also editable in Admin → Developer Settings. Requires the `KOUNT_ORDERS` Durable Object binding and the recovery cron. Full reference: [KOUNT.md](./KOUNT.md).
+
+
 ### AI Image Generation (OpenRouter)
 
 To enable AI image generation in the admin:

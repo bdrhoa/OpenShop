@@ -4,6 +4,7 @@ import { readdir, readFile, stat, writeFile } from 'fs/promises';
 import { join, relative, dirname } from 'path';
 import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
+import { isKountDdcAsset } from './kount-ddc-assets.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -30,6 +31,9 @@ async function getAllFiles(dir, baseDir = dir) {
       files.push(...subFiles);
     } else if (entry.isFile()) {
       const relativePath = relative(baseDir, fullPath).replace(/\\/g, '/');
+      // The Kount SDK chunk may be served but not redistributed (see
+      // scripts/kount-ddc-assets.js), so it is never a release asset.
+      if (isKountDdcAsset(relativePath)) continue;
       files.push({ fullPath, relativePath });
     }
   }

@@ -2,17 +2,67 @@
 import { Hono } from 'hono'
 import { StripeService } from '../../services/StripeService.js'
 import { asyncHandler } from '../../middleware/errorHandler.js'
-import { ValidationError } from '../../utils/errors.js'
-import { parseJsonBody } from '../../utils/request.js'
+import { APIError, ValidationError } from '../../utils/errors.js'
+import { getClientIp, parseJsonBody } from '../../utils/request.js'
 import { resolveSetting } from '../../services/DeveloperSettingsService.js'
 import { getKVNamespace } from '../../utils/kv.js'
 import { CART_MAX_ITEMS, CART_MAX_ITEM_QUANTITY } from '../../config/index.js'
+import { DEVICE_SESSION_ID_PATTERN, KOUNT_DO_BINDING, KOUNT_STRIPE_METADATA_FLAG } from '../../config/kount.js'
+import {
+  checkoutScreeningMode,
+  processCheckout,
+  registerCheckout,
+} from '../../services/KountService.js'
 
 const router = new Hono()
 
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.:-]{8,200}$/
+
+/**
+ * Fraud-screening options for a new Checkout Session.
+ * Device session id: body `deviceSessionId` or header `X-Kount-Session-Id`.
+ * Attempt key: `Idempotency-Key` header, forwarded to Stripe so a repeated
+ * checkout request returns the same session instead of a second one.
+ */
+async function checkoutOptions(c, body) {
+  const rawDevice = body.deviceSessionId ?? c.req.header('X-Kount-Session-Id')
+  let deviceSessionId = null
+  if (rawDevice !== undefined && rawDevice !== null && rawDevice !== '') {
+    if (typeof rawDevice !== 'string' || !DEVICE_SESSION_ID_PATTERN.test(rawDevice)) {
+      throw new ValidationError('Invalid device session ID')
+    }
+    deviceSessionId = rawDevice
+  }
+  const rawKey = c.req.header('Idempotency-Key')
+  let idempotencyKey = null
+  if (rawKey) {
+    if (!IDEMPOTENCY_KEY_PATTERN.test(rawKey)) throw new ValidationError('Invalid Idempotency-Key header')
+    idempotencyKey = `openshop-checkout-${rawKey}`
+  }
+
+  const mode = await checkoutScreeningMode(c.env)
+  if (mode.refuse) throw new APIError(mode.refuse, 503)
+  return {
+    fraudScreening: mode.screen,
+    screeningFlagKey: KOUNT_STRIPE_METADATA_FLAG,
+    deviceSessionId: mode.screen ? deviceSessionId : null,
+    idempotencyKey,
+  }
+}
+
+async function afterSessionCreated(c, session, options) {
+  if (!options.fraudScreening) return
+  const ip = getClientIp(c)
+  await registerCheckout(c.env, session.id, {
+    deviceSessionId: options.deviceSessionId,
+    userIp: ip !== 'unknown' ? ip : null,
+  })
+}
+
 // Create checkout session (single item)
 router.post('/create-checkout-session', asyncHandler(async (c) => {
-  const { priceId } = await parseJsonBody(c)
+  const body = await parseJsonBody(c)
+  const { priceId } = body
   
   // Validate and trim priceId
   if (!priceId || typeof priceId !== 'string') {
@@ -39,13 +89,16 @@ router.post('/create-checkout-session', asyncHandler(async (c) => {
     await resolveSetting(getKVNamespace(c.env), c.env, 'STRIPE_SECRET_KEY'),
     await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
   )
-  const session = await stripeService.createCheckoutSession(trimmedPriceId)
+  const options = await checkoutOptions(c, body)
+  const session = await stripeService.createCheckoutSession(trimmedPriceId, options)
+  await afterSessionCreated(c, session, options)
   return c.json({ sessionId: session.id, url: session.url })
 }))
 
 // Create cart checkout session
 router.post('/create-cart-checkout-session', asyncHandler(async (c) => {
-  const { items } = await parseJsonBody(c)
+  const body = await parseJsonBody(c)
+  const { items } = body
   
   // Validate items array
   if (!items || !Array.isArray(items) || items.length === 0) {
@@ -94,7 +147,9 @@ router.post('/create-cart-checkout-session', asyncHandler(async (c) => {
     await resolveSetting(getKVNamespace(c.env), c.env, 'STRIPE_SECRET_KEY'),
     await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
   )
-  const session = await stripeService.createCartCheckoutSession(normalizedItems)
+  const options = await checkoutOptions(c, body)
+  const session = await stripeService.createCartCheckoutSession(normalizedItems, options)
+  await afterSessionCreated(c, session, options)
   return c.json({ sessionId: session.id, url: session.url })
 }))
 
@@ -124,6 +179,21 @@ router.get('/checkout-session/:sessionId', asyncHandler(async (c) => {
     await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
   )
   const session = await stripeService.getCheckoutSession(trimmedSessionId)
+
+  // Post-authorization fraud screening: the buyer's return is one of the
+  // triggers (with the Stripe webhook and cron recovery) that evaluates and
+  // captures. Idempotent in the per-checkout Durable Object.
+  if (session.status === 'complete' && c.env?.[KOUNT_DO_BINDING]) {
+    try {
+      const fraud = await processCheckout(c.env, trimmedSessionId, 'success_page')
+      if (fraud && fraud.screened !== false) {
+        session.order_status = fraud.buyerStatus || 'processing'
+      }
+    } catch (error) {
+      console.error(JSON.stringify({ component: 'kount', event: 'success_processing_failed', message: error?.message }))
+      session.order_status = 'processing'
+    }
+  }
   return c.json(session)
 }))
 

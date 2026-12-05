@@ -158,8 +158,21 @@ export class AnalyticsService {
       }))
     }
 
+    // Fraud screening state (Kount). An order that is screened and not yet
+    // allowed (REVIEW open, declined, capture unconfirmed, conflict) is never
+    // "open / ready to ship"; it is listed under status=held instead.
+    const fraudMap = new Map()
+    if (typeof options.fraudSnapshot === 'function' && candidates.length > 0) {
+      await Promise.all(candidates.map(async (s) => {
+        const snap = await options.fraudSnapshot(s.id)
+        if (snap) fraudMap.set(s.id, snap)
+      }))
+    }
+
     for (const s of candidates) {
       let includeSession = true
+      const fraud = fraudMap.get(s.id) || null
+      const fraudAllowsFulfillment = !fraud || fraud.fulfillmentAllowed === true
 
       // Apply fulfillment filtering if KV is available
       if (options.kvNamespace) {
@@ -172,11 +185,17 @@ export class AnalyticsService {
           if (!fulfillmentStatus.fulfilled) {
             includeSession = false
           }
+        } else if (fulfillmentFilter === 'held') {
+          includeSession = !fulfillmentStatus.fulfilled && !fraudAllowsFulfillment
         } else {
-          if (fulfillmentStatus.fulfilled) {
+          if (fulfillmentStatus.fulfilled || !fraudAllowsFulfillment) {
             includeSession = false
           }
         }
+      } else if (fulfillmentFilter === 'held') {
+        includeSession = !fraudAllowsFulfillment
+      } else if (fulfillmentFilter !== 'all' && fulfillmentFilter !== 'fulfilled' && !fraudAllowsFulfillment) {
+        includeSession = false
       }
 
       if (includeSession) {
@@ -238,6 +257,8 @@ export class AnalyticsService {
             address: s.customer_details?.address || null
           },
           fulfillment: fulfillmentStatus,
+          kount: fraudMap.get(s.id) || null,
+          fulfillmentAllowed: fraudMap.has(s.id) ? fraudMap.get(s.id).fulfillmentAllowed === true : true,
           items: lineItems.data.map(li => {
             const nickname = li.price?.nickname || ''
             let productName = 'Unknown Product'
@@ -296,6 +317,8 @@ export class AnalyticsService {
             address: s.customer_details?.address || null
           },
           fulfillment: fulfillmentStatus,
+          kount: fraudMap.get(s.id) || null,
+          fulfillmentAllowed: fraudMap.has(s.id) ? fraudMap.get(s.id).fulfillmentAllowed === true : true,
           items: []
         }
       }

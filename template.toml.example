@@ -18,6 +18,28 @@ GOOGLE_CLIENT_ID = "your-google-client-id"
 GOOGLE_CLIENT_SECRET = "your-google-client-secret"
 GOOGLE_API_KEY = "your-google-api-key"
 GEMINI_API_KEY = "your-gemini-api-key"
+# Kount Payments Fraud (secrets: prefer `wrangler secret put` or Developer Settings)
+# KOUNT_ENVIRONMENT = "SANDBOX"
+# KOUNT_CLIENT_ID = ""
+# KOUNT_API_KEY = ""
+# KOUNT_MAX_RETRIES = "2"
+# KOUNT_FALLBACK_DECISION = "APPROVE"
+# KOUNT_WEBHOOK_PUBLIC_KEY = ""
+# STRIPE_WEBHOOK_SECRET = ""
+
+# Kount fraud screening (optional; inert until KOUNT_CLIENT_ID/KOUNT_API_KEY
+# are set). One Durable Object per checkout serializes fraud/payment state.
+[[durable_objects.bindings]]
+name = "KOUNT_ORDERS"
+class_name = "KountOrderCoordinator"
+
+[[migrations]]
+tag = "kount-v1"
+new_sqlite_classes = ["KountOrderCoordinator"]
+
+# Kount recovery owner: resumes pending reports, refunds and deferred webhooks.
+[triggers]
+crons = ["*/5 * * * *"]
 
 # Static assets (automatically creates ASSETS binding)
 [assets]

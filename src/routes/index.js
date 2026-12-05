@@ -10,6 +10,8 @@ import imageProxyRouter from './public/imageProxy.js'
 import storeSettingsRouter, { contactEmailRouter } from './public/storeSettings.js'
 import imagesRouter from './public/images.js'
 import pagesRouter from './public/pages.js'
+import webhooksRouter from './public/webhooks.js'
+import kountPublicRouter from './public/kount.js'
 
 // Admin routes
 import authRouter from './admin/auth.js'
@@ -25,6 +27,7 @@ import { isStripeConfigured } from '../services/StripeService.js'
 import { resolveSetting } from '../services/DeveloperSettingsService.js'
 import { getKVNamespace } from '../utils/kv.js'
 import developerSettingsRouter from './admin/developer-settings.js'
+import adminKountRouter from './admin/kount.js'
 
 /**
  * Register all routes on the app
@@ -65,6 +68,8 @@ export function registerRoutes(app) {
   app.route('/api/contact-email', contactEmailRouter)
   app.route('/api/images', imagesRouter)
   app.route('/api/storefront/pages', pagesRouter)
+  app.route('/api/kount', kountPublicRouter) // /api/kount/device-config
+  app.route('/api/webhooks', webhooksRouter) // /api/webhooks/kount, /api/webhooks/stripe
 
   // Admin API routes
   app.route('/api/admin', authRouter) // /api/admin/login
@@ -77,4 +82,5 @@ export function registerRoutes(app) {
   app.route('/api/admin/ai', aiRouter)
   app.route('/api/admin/agent', agentRouter) // /api/admin/agent/chat, /models
   app.route('/api/admin/developer-settings', developerSettingsRouter)
+  app.route('/api/admin/kount', adminKountRouter)
 }

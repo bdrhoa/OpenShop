@@ -51,6 +51,15 @@ id = "${LOCAL_KV_ID}"
 binding = "IMAGES"
 bucket_name = "local-images"
 
+# Kount fraud screening coordinator (inert until Kount credentials are set)
+[[durable_objects.bindings]]
+name = "KOUNT_ORDERS"
+class_name = "KountOrderCoordinator"
+
+[[migrations]]
+tag = "kount-v1"
+new_sqlite_classes = ["KountOrderCoordinator"]
+
 [vars]
 SITE_URL = "${LOCAL_SITE_URL}"
 

@@ -216,6 +216,9 @@ jobs:
           # Add frontend assets (excluding worker.bundle.js which is already added)
           # Force add dist folder even though it's in .gitignore
           git add -f dist/
+          # Never commit the Kount device-data SDK chunk: its license forbids
+          # redistribution (see scripts/kount-ddc-assets.js).
+          git rm -r -q --cached --ignore-unmatch dist/assets/kount
           
           # Show what's staged
           echo "Staged files:"

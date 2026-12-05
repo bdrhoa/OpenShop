@@ -91,6 +91,19 @@
 
 Only known root props are kept; unknown keys are dropped during sanitization (`validatePageData`).
 
+## Kount fraud screening
+
+Authoritative per-order state lives in the `KountOrderCoordinator` Durable Object (storage keys `order` and `deferred:<eventId>`). KV holds only indexes:
+
+| Key | Value |
+|-----|-------|
+| `kount:pending:<sessionId>` | timestamp; order has unfinished work (reports, refunds, deferred events), scanned by the cron |
+| `kount:pi:<paymentIntentId>` | Checkout Session id |
+| `kount:order:<kountOrderId>` | Checkout Session id |
+| `kount:unrouted:<eventId>` | verified Kount event that matched no order (30-day TTL) |
+
+See [KOUNT.md](../KOUNT.md).
+
 ## Settings and auth
 
 Store settings and admin tokens may use additional keys via `src/services/StoreSettingsService.js` and auth middleware—grep `namespace.put` in `src/` when extending this doc.

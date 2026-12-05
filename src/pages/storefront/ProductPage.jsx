@@ -7,7 +7,7 @@ import { Card, CardContent } from '../../components/ui/card'
 import { SmartImage } from '../../components/storefront/SmartImage'
 import { formatCurrency, normalizeImageUrl } from '../../lib/utils'
 import { useCart } from '../../contexts/CartContext'
-import { goToCheckout } from '../../lib/stripe'
+import { getDeviceSessionId, goToCheckout } from '../../lib/stripe'
 import { Minus, Plus } from 'lucide-react'
 
 export function ProductPage() {
@@ -134,11 +134,11 @@ export function ProductPage() {
       const response = await fetch('/api/create-cart-checkout-session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: [tempItem] })
+        body: JSON.stringify({ items: [tempItem], deviceSessionId: getDeviceSessionId() })
       })
       const session = await response.json().catch(() => ({}))
       if (!response.ok || session.error) throw new Error(session.error || 'Error starting checkout. Please try again.')
-      goToCheckout(session)
+      await goToCheckout(session)
       return
     } catch (error) {
       console.error('Error initiating checkout:', error)

@@ -13,7 +13,11 @@
 //     wrangler kv key delete developer:settings --namespace-id <id> --remote
 //
 import { KV_KEYS } from '../config/index.js'
+import { KOUNT_SETTING_DEFINITIONS } from '../config/kount.js'
+import { validateKountSetting } from '../lib/kountConfig.js'
+import { normalizePublicKey } from '../lib/kountWebhook.js'
 import { randomHex } from '../utils/crypto.js'
+import { ValidationError } from '../utils/errors.js'
 
 /**
  * Settings that may be written from the admin UI.
@@ -29,7 +33,24 @@ export const DEVELOPER_SETTING_FIELDS = [
   { key: 'OPENROUTER_MODEL', label: 'OpenRouter model (agent)', secret: false },
   { key: 'SITE_URL', label: 'Site URL', secret: false },
   { key: 'ADMIN_PASSWORD', label: 'Admin password', secret: true, password: true },
+  // Kount fraud screening + Stripe webhook verification. Same definitions,
+  // defaults and validation as the ENV path (src/config/kount.js).
+  ...KOUNT_SETTING_DEFINITIONS.map((d) => ({ key: d.key, label: d.label, secret: d.secret, default: d.default, group: 'kount' })),
 ]
+
+/** Reject a value the runtime would refuse, before it is saved. */
+export function validateDeveloperSetting(key, value) {
+  if (value === '' || value === null || value === undefined) return null
+  if (key === 'KOUNT_WEBHOOK_PUBLIC_KEY') {
+    try {
+      normalizePublicKey(String(value))
+    } catch {
+      return 'KOUNT_WEBHOOK_PUBLIC_KEY must be a PEM PUBLIC KEY or base64 SubjectPublicKeyInfo'
+    }
+    return null
+  }
+  return validateKountSetting(key, value)
+}
 
 const FIELDS_BY_KEY = new Map(DEVELOPER_SETTING_FIELDS.map((f) => [f.key, f]))
 
@@ -79,9 +100,11 @@ export class DeveloperSettingsService {
         secret: Boolean(field.secret),
         isPassword: Boolean(field.password),
         configured: inKv || inEnv,
-        source: inKv ? 'settings' : (inEnv ? 'environment' : 'unset'),
+        source: inKv ? 'settings' : (inEnv ? 'environment' : (field.default ? 'default' : 'unset')),
+        group: field.group || 'general',
         // Non-secret values are safe to show so they can be edited in place.
-        value: field.secret ? undefined : (stored[field.key] ?? env[field.key] ?? ''),
+        // Effective value: settings, then env, then the documented default.
+        value: field.secret ? undefined : (stored[field.key] ?? env[field.key] ?? field.default ?? ''),
       }
     })
   }
@@ -91,6 +114,16 @@ export class DeveloperSettingsService {
    * value — that is the documented way to undo a bad override.
    */
   async update(updates) {
+    const problems = []
+    for (const [key, value] of Object.entries(updates)) {
+      if (!FIELDS_BY_KEY.has(key)) continue
+      const problem = validateDeveloperSetting(key, value)
+      if (problem) problems.push(problem)
+    }
+    if (problems.length) {
+      throw new ValidationError(problems.join('; '))
+    }
+
     const stored = await this.getRaw()
 
     for (const [key, value] of Object.entries(updates)) {

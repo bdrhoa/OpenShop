@@ -6,6 +6,11 @@ import { errorHandler } from './middleware/errorHandler.js'
 import { verifyAdminAuth, UNAUTHENTICATED_ADMIN_PATHS } from './middleware/auth.js'
 import { productLimitMiddleware } from './middleware/productLimit.js'
 import { registerRoutes } from './routes/index.js'
+import { runKountRecovery } from './services/KountService.js'
+
+// Durable Object class for Kount fraud screening (one instance per checkout).
+// Bound as KOUNT_ORDERS; see template.toml.example and docs/KOUNT.md.
+export { KountOrderCoordinator } from './services/KountOrderCoordinator.js'
 
 const app = new Hono()
 
@@ -130,4 +135,19 @@ app.get('*', async (c) => {
   }
 })
 
-export default app
+export { app }
+
+export default {
+  fetch: (request, env, ctx) => app.fetch(request, env, ctx),
+
+  // Cron Trigger (*/5): Kount recovery owner. Resumes unfinished captures /
+  // cancels, pending Kount status reports, pending refunds and deferred
+  // reviewer events without needing another buyer request or webhook.
+  async scheduled(controller, env, ctx) {
+    const run = runKountRecovery(env).catch((error) => {
+      console.error(JSON.stringify({ component: 'kount', event: 'recovery_failed', message: error?.message }))
+    })
+    if (ctx?.waitUntil) ctx.waitUntil(run)
+    await run
+  },
+}

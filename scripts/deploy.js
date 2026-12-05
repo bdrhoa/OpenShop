@@ -4,6 +4,7 @@ import { execSync } from 'child_process'
 import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { createInterface } from 'readline'
+import { ensureKountWorkerConfig } from './kount-toml.js'
 
 const rl = createInterface({
   input: process.stdin,
@@ -303,6 +304,9 @@ async function deploy() {
     // Create R2 bucket and update TOML
     tomlContent = createR2BucketAndUpdateToml(projectName, tomlContent)
 
+    // Kount fraud screening: Durable Object binding/migration + recovery cron
+    tomlContent = ensureKountWorkerConfig(tomlContent).toml
+
     writeFileSync('wrangler.toml', tomlContent)
 
     // Redeploy with bindings
@@ -373,6 +377,24 @@ async function deploy() {
       if (existsSync(tomlPath)) {
         writeFileSync(tomlPath, tomlContent)
         console.log(`✅ Updated stored configuration: ${tomlPath}`)
+      }
+    }
+
+    // Kount fraud screening needs the KOUNT_ORDERS Durable Object and the
+    // recovery cron. Persist them in the stored site config so a later deploy
+    // (which overwrites wrangler.toml) keeps them.
+    const kountPatch = ensureKountWorkerConfig(tomlContent)
+    if (kountPatch.changes.includes('cron_trigger_differs')) {
+      console.warn('⚠️  [triggers] exists without the */5 Kount recovery cron; add "*/5 * * * *" to crons.')
+    }
+    if (kountPatch.toml !== tomlContent) {
+      console.log(`ℹ️  Adding Kount worker configuration (${kountPatch.changes.join(', ')})`)
+      tomlContent = kountPatch.toml
+      writeFileSync('wrangler.toml', tomlContent)
+      const storedPath = join('toml', `${siteName}.toml`)
+      if (existsSync(storedPath)) {
+        writeFileSync(storedPath, tomlContent)
+        console.log(`✅ Updated stored configuration: ${storedPath}`)
       }
     }
 

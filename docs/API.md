@@ -24,7 +24,13 @@ These endpoints handle payment processing and checkout flows.
 |----------|--------|-------------|----------------|
 | `/api/create-checkout-session` | `POST` | Single item checkout | None |
 | `/api/create-cart-checkout-session` | `POST` | Multi-item cart checkout | None |
+| `/api/webhooks/kount` | `POST` | Kount reviewer events (RSA-PSS signed); see [KOUNT.md](./KOUNT.md) | Signature |
+| `/api/webhooks/stripe` | `POST` | Stripe Checkout, PaymentIntent and refund events | Stripe-Signature |
 | `/api/image-proxy?src=<url>` | `GET` | Proxy for Google Drive raster images (JPEG/PNG/WebP/GIF/AVIF only) | None |
+
+Checkout endpoints also accept an optional `deviceSessionId` body field (or the `X-Kount-Session-Id` header) and an optional `Idempotency-Key` header. When Kount is configured, sessions use manual capture; see [KOUNT.md](./KOUNT.md).
+
+Admin Kount endpoints: `GET /api/admin/kount/status`, `POST /api/admin/kount/recover`, `POST /api/admin/kount/auth-check`, `GET /api/admin/kount/orders/:sessionId`, `GET /api/admin/kount/orders/:sessionId/provider`.
 
 ## Admin Endpoints (Authenticated)
 

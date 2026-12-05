@@ -12,8 +12,18 @@ import { AdminPageHeader } from '../../components/admin/AdminPageHeader'
  * where it came from, never the value itself. Clearing a field removes the
  * override and falls back to the Worker binding.
  */
+function ReadOnlyUrl({ id, label, value }) {
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm font-medium text-[var(--admin-text-primary)]">{label}</label>
+      <Input id={id} type="text" readOnly value={value || 'Set Site URL to show this address'} className="mt-1 font-mono text-xs" onFocus={(e) => e.target.select()} />
+    </div>
+  )
+}
+
 export function DeveloperSettingsPage() {
   const [fields, setFields] = useState(null)
+  const [kount, setKount] = useState(null)
   const [drafts, setDrafts] = useState({})
   const [status, setStatus] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -28,6 +38,7 @@ export function DeveloperSettingsPage() {
     const data = await adminApiRequest('/api/admin/developer-settings')
     const body = await data.json()
     setFields(body.fields)
+    setKount(body.kount || null)
   }
 
   useEffect(() => {
@@ -49,8 +60,12 @@ export function DeveloperSettingsPage() {
         method: 'PUT',
         body: JSON.stringify(drafts),
       })
-      const body = await res.json()
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(body.error || `Save failed (${res.status})`)
+      }
       setFields(body.fields)
+      setKount(body.kount || null)
       setDrafts({})
       setStatus({ ok: 'Saved. Changes take effect immediately.' })
     } catch (err) {
@@ -94,7 +109,8 @@ export function DeveloperSettingsPage() {
     )
   }
 
-  const editable = fields.filter((f) => !f.isPassword)
+  const editable = fields.filter((f) => !f.isPassword && f.group !== 'kount')
+  const kountFields = fields.filter((f) => f.group === 'kount')
 
   const MODEL_LISTS = {
     OPENROUTER_IMAGE_MODEL: { list: 'imageModels', current: 'currentImageModel' },
@@ -124,6 +140,58 @@ export function DeveloperSettingsPage() {
     )
   }
 
+  function renderField(field) {
+    const modelKeys = modelOptions ? MODEL_LISTS[field.key] : undefined
+    const useSelect = Boolean(modelKeys) && (
+      (modelOptions?.[modelKeys.list] || []).length > 0 ||
+      Boolean(modelOptions?.[modelKeys.current])
+    )
+    const multiline = field.key === 'KOUNT_WEBHOOK_PUBLIC_KEY'
+
+    return (
+      <div key={field.key}>
+        <label
+          htmlFor={`ds-${field.key}`}
+          className="block text-sm font-medium text-[var(--os-color-text)]"
+        >
+          {field.label}
+        </label>
+        {useSelect ? renderModelSelect(field, modelKeys) : multiline ? (
+          <textarea
+            id={`ds-${field.key}`}
+            rows={4}
+            autoComplete="off"
+            spellCheck={false}
+            value={drafts[field.key] ?? field.value ?? ''}
+            placeholder="Not set"
+            onChange={(e) => setDrafts({ ...drafts, [field.key]: e.target.value })}
+            className="admin-input mt-1 w-full font-mono text-xs"
+          />
+        ) : (
+          <Input
+            id={`ds-${field.key}`}
+            type={field.secret ? 'password' : 'text'}
+            autoComplete="off"
+            value={drafts[field.key] ?? (field.secret ? '' : field.value ?? '')}
+            placeholder={
+              field.secret
+                ? (field.configured ? '•••••••• (set — type to replace)' : 'Not set')
+                : 'Not set'
+            }
+            onChange={(e) => setDrafts({ ...drafts, [field.key]: e.target.value })}
+            className="mt-1"
+          />
+        )}
+        <p className="mt-1 text-xs text-[var(--admin-text-muted)]">
+          {field.source === 'settings' && 'Set here.'}
+          {field.source === 'environment' && 'Currently from the Worker environment.'}
+          {field.source === 'default' && 'Using the default.'}
+          {field.source === 'unset' && 'Not configured.'}
+        </p>
+      </div>
+    )
+  }
+
   return (
     <section className="admin-section max-w-2xl space-y-5">
       <AdminPageHeader
@@ -132,44 +200,44 @@ export function DeveloperSettingsPage() {
       />
 
       <div className="mt-5 space-y-4">
-        {editable.map((field) => {
-          const modelKeys = modelOptions ? MODEL_LISTS[field.key] : undefined
-          const useSelect = Boolean(modelKeys) && (
-            (modelOptions?.[modelKeys.list] || []).length > 0 ||
-            Boolean(modelOptions?.[modelKeys.current])
-          )
+        {editable.map((field) => renderField(field))}
+      </div>
 
-          return (
-          <div key={field.key}>
-            <label
-              htmlFor={`ds-${field.key}`}
-              className="block text-sm font-medium text-[var(--os-color-text)]"
-            >
-              {field.label}
-            </label>
-            {useSelect ? renderModelSelect(field, modelKeys) : (
-            <Input
-              id={`ds-${field.key}`}
-              type={field.secret ? 'password' : 'text'}
-              autoComplete="off"
-              value={drafts[field.key] ?? (field.secret ? '' : field.value ?? '')}
-              placeholder={
-                field.secret
-                  ? (field.configured ? '•••••••• (set — type to replace)' : 'Not set')
-                  : 'Not set'
-              }
-              onChange={(e) => setDrafts({ ...drafts, [field.key]: e.target.value })}
-              className="mt-1"
-            />
-            )}
-            <p className="mt-1 text-xs text-[var(--admin-text-muted)]">
-              {field.source === 'settings' && 'Set here.'}
-              {field.source === 'environment' && 'Currently from the Worker environment.'}
-              {field.source === 'unset' && 'Not configured.'}
-            </p>
-          </div>
-          )
-        })}
+      <hr className="my-8 border-[var(--admin-border-primary)]" />
+
+      <h3 className="text-lg font-semibold text-[var(--admin-text-primary)]">Fraud screening (Kount)</h3>
+      <p className="mt-1.5 text-sm text-[var(--admin-text-secondary)]">
+        With a Kount client ID and API key set, card payments are authorized on
+        Stripe Checkout, screened by Kount, then captured. Orders in review stay
+        off the fulfillment list until a reviewer decides. Saved values apply to
+        the next request; clear a field to use the Worker environment value.
+      </p>
+      {kount && (
+        <div className="mt-4 space-y-3 text-sm" data-testid="kount-status">
+          <p className="text-[var(--admin-text-secondary)]">
+            Status: {kount.enabled ? `enabled (${kount.config?.environment})` : (kount.misconfigured ? 'misconfigured' : 'not configured')}
+            {kount.enabled && !kount.durableObjectBound && ' — KOUNT_ORDERS Durable Object binding missing; checkout is refused until it is deployed.'}
+          </p>
+          {kount.problems?.length > 0 && (
+            <ul role="alert" className="list-disc pl-5 text-[var(--admin-error)]">
+              {kount.problems.map((p) => <li key={p}>{p}</li>)}
+            </ul>
+          )}
+          <ReadOnlyUrl id="kount-webhook-url" label="Kount webhook URL (register in the Kount portal)" value={kount.webhookUrls?.kount} />
+          <ReadOnlyUrl id="stripe-webhook-url" label="Stripe webhook URL (checkout.session.completed, payment_intent.*, charge.refunded, refund.updated)" value={kount.webhookUrls?.stripe} />
+          {kount.webhookUrls && !kount.webhookUrls.https && (
+            <p role="alert" className="text-[var(--admin-error)]">Webhook URLs must use HTTPS. Set Site URL to the store's https:// address.</p>
+          )}
+          {kount.webhookKeyFingerprint && (
+            <p className="text-xs text-[var(--admin-text-muted)]">Webhook key SHA-256 (SPKI): <code>{kount.webhookKeyFingerprint}</code></p>
+          )}
+          {kount.webhookKeyError && (
+            <p role="alert" className="text-[var(--admin-error)]">Webhook public key cannot be parsed ({kount.webhookKeyError}).</p>
+          )}
+        </div>
+      )}
+      <div className="mt-5 space-y-4">
+        {kountFields.map((field) => renderField(field))}
       </div>
 
       {status?.error && (

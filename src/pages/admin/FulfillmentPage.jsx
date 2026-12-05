@@ -6,6 +6,25 @@ import { adminApiRequest } from '../../lib/auth'
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader'
 import { X, ShoppingBag, Check } from 'lucide-react'
 
+const HOLD_LABELS = {
+  review_open: 'in Kount review',
+  review_declined: 'declined by reviewer',
+  declined: 'declined',
+  awaiting_fraud_decision: 'awaiting decision',
+  evaluation_outcome_unknown: 'outcome unknown — needs operator',
+  fraud_screening_misconfigured: 'screening misconfigured',
+  reviewer_conflict: 'conflicting reviewer decisions — needs operator',
+  fraud_state_unavailable: 'state unavailable',
+}
+
+function fraudLabel(kount) {
+  if (!kount) return ''
+  const source = kount.decisionSource === 'fallback' ? ` (fallback: ${kount.fallbackReason || 'no decision'})` : ''
+  if (kount.fulfillmentAllowed) return `${kount.decision || 'approved'}${source}`
+  const reason = HOLD_LABELS[kount.holdReason] || (kount.holdReason || 'on hold').replace(/_/g, ' ')
+  return `${reason}${source}`
+}
+
 export function FulfillmentPage() {
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
@@ -57,7 +76,10 @@ export function FulfillmentPage() {
       const res = await adminApiRequest(`/api/admin/analytics/orders/${orderId}/fulfill`, {
         method: 'POST',
       })
-      if (!res.ok) throw new Error('Failed to fulfill order')
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.error || 'Failed to fulfill order')
+      }
       await fetchOrders(direction, cursorNext || cursorPrev)
       setIsModalOpen(false)
       setSelectedOrder(null)
@@ -267,6 +289,7 @@ export function FulfillmentPage() {
           <div className="inline-flex rounded-[var(--os-radius-md)] border border-[var(--os-color-border)] bg-[var(--os-color-bg-surface)] p-0.5">
             {[
               { value: 'open', label: 'Open' },
+              { value: 'held', label: 'On hold' },
               { value: 'fulfilled', label: 'Fulfilled' },
               { value: 'all', label: 'All' },
             ].map((item) => (
@@ -302,7 +325,7 @@ export function FulfillmentPage() {
           <CardContent className="p-12 text-center">
             <ShoppingBag className="w-12 h-12 text-[var(--admin-border-secondary)] mx-auto mb-4" />
             <h3 className="text-base font-medium text-[var(--admin-text-primary)] mb-2">
-              {statusFilter === 'open' ? 'No open orders' : statusFilter === 'fulfilled' ? 'No fulfilled orders' : 'No orders yet'}
+              {statusFilter === 'open' ? 'No open orders' : statusFilter === 'held' ? 'No orders on hold' : statusFilter === 'fulfilled' ? 'No fulfilled orders' : 'No orders yet'}
             </h3>
             <p className="text-[var(--admin-text-secondary)] text-sm">
               {statusFilter === 'fulfilled'
@@ -349,8 +372,13 @@ export function FulfillmentPage() {
                               : 'bg-[var(--admin-bg-elevated)] text-[var(--admin-text-secondary)]'
                           }`}
                         >
-                          {order.fulfillment?.fulfilled ? 'Fulfilled' : 'Open'}
+                          {order.fulfillment?.fulfilled ? 'Fulfilled' : (order.fulfillmentAllowed === false ? 'On hold' : 'Open')}
                         </span>
+                        {order.kount && (
+                          <span className="mb-1 text-xs text-[var(--admin-text-muted)]">
+                            Fraud check: {fraudLabel(order.kount)}
+                          </span>
+                        )}
                         <span className="text-xs text-[var(--admin-text-muted)]">
                           {new Date(order.created * 1000).toLocaleString()}
                         </span>
@@ -550,7 +578,9 @@ export function FulfillmentPage() {
             </div>
 
             <div className="p-5 border-t border-[var(--admin-border-primary)] flex justify-between items-center">
-              {!selectedOrder.fulfillment?.fulfilled ? (
+              {!selectedOrder.fulfillment?.fulfilled && selectedOrder.fulfillmentAllowed === false ? (
+                <div className="text-sm text-[var(--admin-error)]">On hold: {fraudLabel(selectedOrder.kount)}</div>
+              ) : !selectedOrder.fulfillment?.fulfilled ? (
                 <div className="text-sm text-[var(--admin-text-secondary)]">This order is ready for fulfillment</div>
               ) : (
                 <div className="inline-flex items-center gap-1 text-sm text-[var(--admin-success)] font-medium">
@@ -567,7 +597,7 @@ export function FulfillmentPage() {
                     Print Label
                   </Button>
                 )}
-                {!selectedOrder.fulfillment?.fulfilled && (
+                {!selectedOrder.fulfillment?.fulfilled && selectedOrder.fulfillmentAllowed !== false && (
                   <Button onClick={() => fulfillOrder(selectedOrder.id)} size="sm">
                     Fulfill Order
                   </Button>

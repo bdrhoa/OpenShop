@@ -5,6 +5,9 @@ import { StripeService } from '../../services/StripeService.js'
 import { getKVNamespace } from '../../utils/kv.js'
 import { asyncHandler } from '../../middleware/errorHandler.js'
 import { resolveSetting } from '../../services/DeveloperSettingsService.js'
+import { fulfillmentGate, getKountSnapshot } from '../../services/KountService.js'
+import { KOUNT_DO_BINDING } from '../../config/kount.js'
+import { APIError } from '../../utils/errors.js'
 
 const router = new Hono()
 
@@ -42,7 +45,9 @@ router.get('/orders', asyncHandler(async (c) => {
     cursor,
     showFulfilled,
     fulfillmentStatus,
-    kvNamespace
+    kvNamespace,
+    // Kount screening state per order; fulfillment is gated on the server.
+    fraudSnapshot: c.env?.[KOUNT_DO_BINDING] ? (sessionId) => getKountSnapshot(c.env, sessionId) : null,
   })
 
   return c.json(orders)
@@ -55,6 +60,13 @@ router.post('/orders/:orderId/fulfill', asyncHandler(async (c) => {
   
   if (!kvNamespace) {
     throw new Error('KV namespace not available')
+  }
+
+  // Server-side fraud gate: REVIEW, declines, unconfirmed captures and
+  // reviewer conflicts cannot be marked shipped.
+  const gate = await fulfillmentGate(c.env, orderId)
+  if (!gate.allowed) {
+    throw new APIError(`Order is on hold and cannot be fulfilled (${gate.holdReason})`, 409, { holdReason: gate.holdReason })
   }
 
   const fulfillmentKey = `order_fulfillment:${orderId}`
