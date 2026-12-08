@@ -29,7 +29,7 @@ authorizes or captures. Reference: [KOUNT.md](../../KOUNT.md).
 - [x] Live Sandbox DDC evidence (browser → `tst.kaptcha.com`) — 2026-12-08, below
 - [ ] Real Kount reviewer webhook delivery — separate authorization
 - [ ] Durable Object per order to replace KV read-modify-write
-- [ ] Add cron trigger to `template.toml.example` / `scripts/setup.js`
+- [x] Add cron trigger to `template.toml.example` / `scripts/setup.js`
 
 ## Decisions
 

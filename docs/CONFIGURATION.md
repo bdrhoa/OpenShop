@@ -162,7 +162,8 @@ See [AI & Media Integrations](AI_MEDIA.md) for detailed setup instructions.
 `KOUNT_FALLBACK_DECISION`, `KOUNT_WEBHOOK_PUBLIC_KEY`, `KOUNT_CHANNEL` and
 `STRIPE_WEBHOOK_SECRET` can be set as Worker ENV/secrets or overridden in
 **Admin → Developer settings**. Recovery also needs a cron trigger in the
-site's wrangler config: `[triggers] crons = ["*/5 * * * *"]`. Values, defaults
+site's wrangler config: `[triggers] crons = ["*/5 * * * *"]` (included by
+`template.toml.example` and `scripts/setup.js`; add it by hand to older sites). Values, defaults
 and behavior: [KOUNT.md](./KOUNT.md#configuration).
 
 ## Local Development

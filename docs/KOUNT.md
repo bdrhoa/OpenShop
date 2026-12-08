@@ -148,7 +148,8 @@ Recovery entry points (independent of the webhook that started the work):
 
 1. **Cron** — `scheduled()` in `src/worker.js` → `runScheduledFraudRecovery`
    (`src/routes/scheduled.js`). Needs `[triggers] crons = ["*/5 * * * *"]` in
-   the site's wrangler config.
+   the site's wrangler config; `template.toml.example` and `scripts/setup.js`
+   include it. Sites created before that need it added by hand.
 2. **Admin** — `POST /api/admin/fraud/recovery`.
 
 Recovery re-screens orders left pending/unknown, re-checks pending refunds
@@ -186,4 +187,3 @@ every storefront route (not `/admin`, not `/success`), using
 - Fallback-decided orders have no Kount order, so their status reporting is
   `not_applicable`.
 - Refund `reason` is omitted to avoid Stripe Radar side effects.
-- `template.toml.example` / `scripts/setup.js` do not yet add the cron trigger.
