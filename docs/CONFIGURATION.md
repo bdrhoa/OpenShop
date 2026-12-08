@@ -156,6 +156,15 @@ To enable Google Drive uploads:
 
 See [AI & Media Integrations](AI_MEDIA.md) for detailed setup instructions.
 
+### Fraud screening (Kount)
+
+`KOUNT_ENVIRONMENT`, `KOUNT_CLIENT_ID`, `KOUNT_API_KEY`, `KOUNT_MAX_RETRIES`,
+`KOUNT_FALLBACK_DECISION`, `KOUNT_WEBHOOK_PUBLIC_KEY`, `KOUNT_CHANNEL` and
+`STRIPE_WEBHOOK_SECRET` can be set as Worker ENV/secrets or overridden in
+**Admin → Developer settings**. Recovery also needs a cron trigger in the
+site's wrangler config: `[triggers] crons = ["*/5 * * * *"]`. Values, defaults
+and behavior: [KOUNT.md](./KOUNT.md#configuration).
+
 ## Local Development
 
 For local development, create a `.env` file with all required variables. The development server will automatically load these variables.

@@ -25,6 +25,13 @@ import { isStripeConfigured } from '../services/StripeService.js'
 import { resolveSetting } from '../services/DeveloperSettingsService.js'
 import { getKVNamespace } from '../utils/kv.js'
 import developerSettingsRouter from './admin/developer-settings.js'
+import fraudRouter from './admin/fraud.js'
+
+// Provider webhook processors (one module per provider)
+import stripeWebhookRouter from './webhooks/stripe.js'
+import kountWebhookRouter from './webhooks/kount.js'
+import { FraudScreeningService } from '../services/FraudScreeningService.js'
+import { STRIPE_WEBHOOK_PATH, KOUNT_WEBHOOK_PATH } from '../config/kount.js'
 
 /**
  * Register all routes on the app
@@ -55,6 +62,19 @@ export function registerRoutes(app) {
     return c.json({ paymentsEnabled: isStripeConfigured(stripeKey) })
   })
 
+  // Browser device data collection (DDC) configuration for the Kount Web
+  // Client SDK. The client ID is not a secret; API keys never leave the Worker.
+  app.get('/api/kount/ddc-config', async (c) => {
+    const { config, error } = await FraudScreeningService.loadKountConfig(getKVNamespace(c.env), c.env)
+    if (error || !config) return c.json({ enabled: false, reason: 'config_invalid' })
+    if (!config.ddcConfigured) return c.json({ enabled: false, reason: 'not_configured' })
+    return c.json({ enabled: true, clientId: config.clientId, environment: config.ddcEnvironment })
+  })
+
+  // Provider webhooks (signature-verified, unauthenticated by design)
+  app.route(STRIPE_WEBHOOK_PATH, stripeWebhookRouter)
+  app.route(KOUNT_WEBHOOK_PATH, kountWebhookRouter)
+
   // Public API routes
   app.route('/api/products', productsRouter)
   app.route('/api/collections', collectionsRouter)
@@ -77,4 +97,5 @@ export function registerRoutes(app) {
   app.route('/api/admin/ai', aiRouter)
   app.route('/api/admin/agent', agentRouter) // /api/admin/agent/chat, /models
   app.route('/api/admin/developer-settings', developerSettingsRouter)
+  app.route('/api/admin/fraud', fraudRouter)
 }

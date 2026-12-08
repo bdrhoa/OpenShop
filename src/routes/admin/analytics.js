@@ -5,6 +5,8 @@ import { StripeService } from '../../services/StripeService.js'
 import { getKVNamespace } from '../../utils/kv.js'
 import { asyncHandler } from '../../middleware/errorHandler.js'
 import { resolveSetting } from '../../services/DeveloperSettingsService.js'
+import { fulfillmentEligibility, screeningSummary } from '../../services/FraudScreeningService.js'
+import { ScreeningStore } from '../../services/ScreeningStore.js'
 
 const router = new Hono()
 
@@ -45,6 +47,14 @@ router.get('/orders', asyncHandler(async (c) => {
     kvNamespace
   })
 
+  // Fraud screening status and server-computed fulfillment eligibility.
+  if (kvNamespace && Array.isArray(orders.orders)) {
+    const store = new ScreeningStore(kvNamespace)
+    await Promise.all(orders.orders.map(async (order) => {
+      order.fraud = screeningSummary(await store.get(order.id))
+    }))
+  }
+
   return c.json(orders)
 }))
 
@@ -57,6 +67,21 @@ router.post('/orders/:orderId/fulfill', asyncHandler(async (c) => {
     throw new Error('KV namespace not available')
   }
 
+  // Server-side fraud gate. This endpoint is the only fulfillment write path
+  // (the admin UI and the store agent's fulfill_order tool both call it), so
+  // unscreened, held, declined and refund-unresolved orders cannot ship.
+  const store = new ScreeningStore(kvNamespace)
+  const record = await store.get(orderId)
+  const eligibility = fulfillmentEligibility(record)
+  if (!eligibility.eligible) {
+    return c.json({
+      error: `Order is not eligible for fulfillment: ${eligibility.label}`,
+      reason: eligibility.reason,
+      fraud: screeningSummary(record),
+      status: 409,
+    }, 409)
+  }
+
   const fulfillmentKey = `order_fulfillment:${orderId}`
   const fulfillmentData = {
     fulfilled: true,
@@ -65,6 +90,10 @@ router.post('/orders/:orderId/fulfill', asyncHandler(async (c) => {
   }
 
   await kvNamespace.put(fulfillmentKey, JSON.stringify(fulfillmentData))
+  await store.update(orderId, (rec) => {
+    if (rec.fulfillment.released) return false
+    rec.fulfillment = { released: true, releasedAt: fulfillmentData.fulfilledAt, releasedBy: 'admin' }
+  })
   return c.json({ success: true, fulfillment: fulfillmentData })
 }))
 

@@ -13,7 +13,9 @@
 //     wrangler kv key delete developer:settings --namespace-id <id> --remote
 //
 import { KV_KEYS } from '../config/index.js'
+import { KOUNT_SETTING_FIELDS, validateKountSetting } from '../config/kount.js'
 import { randomHex } from '../utils/crypto.js'
+import { ValidationError } from '../utils/errors.js'
 
 /**
  * Settings that may be written from the admin UI.
@@ -29,6 +31,9 @@ export const DEVELOPER_SETTING_FIELDS = [
   { key: 'OPENROUTER_MODEL', label: 'OpenRouter model (agent)', secret: false },
   { key: 'SITE_URL', label: 'Site URL', secret: false },
   { key: 'ADMIN_PASSWORD', label: 'Admin password', secret: true, password: true },
+  // Kount fraud screening + the Stripe webhook it depends on. Same
+  // definitions, defaults and validation as ENV (see src/config/kount.js).
+  ...KOUNT_SETTING_FIELDS,
 ]
 
 const FIELDS_BY_KEY = new Map(DEVELOPER_SETTING_FIELDS.map((f) => [f.key, f]))
@@ -82,6 +87,12 @@ export class DeveloperSettingsService {
         source: inKv ? 'settings' : (inEnv ? 'environment' : 'unset'),
         // Non-secret values are safe to show so they can be edited in place.
         value: field.secret ? undefined : (stored[field.key] ?? env[field.key] ?? ''),
+        ...(field.options ? { options: field.options } : {}),
+        ...(field.default !== undefined ? { default: field.default } : {}),
+        ...(field.multiline ? { multiline: true } : {}),
+        group: field.key.startsWith('KOUNT_') || field.key === 'STRIPE_WEBHOOK_SECRET' ? 'fraud' : 'general',
+        // Invalid ENV values are surfaced instead of silently replaced.
+        envError: inKv ? null : validateKountSetting(field.key, env[field.key]),
       }
     })
   }
@@ -92,6 +103,12 @@ export class DeveloperSettingsService {
    */
   async update(updates) {
     const stored = await this.getRaw()
+
+    // Validate everything first so a bad value saves nothing.
+    for (const [key, value] of Object.entries(updates)) {
+      const message = validateKountSetting(key, value)
+      if (message) throw new ValidationError(message)
+    }
 
     for (const [key, value] of Object.entries(updates)) {
       const field = FIELDS_BY_KEY.get(key)

@@ -1,6 +1,6 @@
 // Integration tests for admin analytics endpoints
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { createTestApp, createTestRequest, executeRequest, parseJsonResponse, createAdminToken, createAdminHeaders } from '../utils/test-helpers.js'
+import { createTestApp, createTestRequest, executeRequest, parseJsonResponse, createAdminToken, createAdminHeaders, seedScreenedOrder } from '../utils/test-helpers.js'
 import { createMockEnv, createMockKV } from '../setup.js'
 import Stripe from 'stripe'
 
@@ -204,6 +204,7 @@ describe('Admin Analytics Endpoints', () => {
   describe('POST /api/admin/analytics/orders/:orderId/fulfill', () => {
     it('should mark an order as fulfilled', async () => {
       const orderId = 'cs_test123'
+      await seedScreenedOrder(kv, orderId, { decision: 'APPROVE' })
 
       const request = createTestRequest(`/api/admin/analytics/orders/${orderId}/fulfill`, {
         method: 'POST',
@@ -225,6 +226,20 @@ describe('Admin Analytics Endpoints', () => {
       expect(storedFulfillment).toBeTruthy()
       const parsed = JSON.parse(storedFulfillment)
       expect(parsed.fulfilled).toBe(true)
+    })
+
+    it('refuses to fulfill an order that has not been fraud-screened', async () => {
+      const request = createTestRequest('/api/admin/analytics/orders/cs_unscreened/fulfill', {
+        method: 'POST',
+        headers: createAdminHeaders(adminToken)
+      })
+
+      const response = await executeRequest(app, request, env)
+      const data = await parseJsonResponse(response)
+
+      expect(response.status).toBe(409)
+      expect(data.reason).toBe('screening_pending')
+      expect(await kv.get('order_fulfillment:cs_unscreened')).toBeNull()
     })
 
     it('should require authentication', async () => {

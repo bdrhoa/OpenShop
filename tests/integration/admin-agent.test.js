@@ -1,6 +1,6 @@
 // Integration tests for admin agent endpoints (OpenRouter-backed store agent)
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { createTestApp, createTestRequest, executeRequest, parseJsonResponse, createAdminToken, createAdminHeaders } from '../utils/test-helpers.js'
+import { createTestApp, createTestRequest, executeRequest, parseJsonResponse, createAdminToken, createAdminHeaders, seedScreenedOrder } from '../utils/test-helpers.js'
 import { createMockEnv, createMockKV } from '../setup.js'
 import { KV_KEYS } from '../../src/config/index.js'
 import { TOOL_NAMES } from '../../src/routes/admin/agentTools.js'
@@ -284,7 +284,15 @@ describe('Admin Agent Endpoints', () => {
       expect(page.data.content[0].props.title).toBe('Welcome to Harbor')
     })
 
+    it('cannot fulfill an order held for fraud review', async () => {
+      await seedScreenedOrder(kv, 'cs_test_held', { decision: 'REVIEW' })
+      const { data } = await runTool('fulfill_order', { orderId: 'cs_test_held' })
+      expect(data.actions[0].ok).toBe(false)
+      expect(await kv.get('order_fulfillment:cs_test_held')).toBeNull()
+    })
+
     it('fulfills an order', async () => {
+      await seedScreenedOrder(kv, 'cs_test_1', { decision: 'APPROVE' })
       const { data } = await runTool('fulfill_order', { orderId: 'cs_test_1' })
       expect(data.actions[0].ok).toBe(true)
       const stored = JSON.parse(await kv.get('order_fulfillment:cs_test_1'))

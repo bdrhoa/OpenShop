@@ -87,30 +87,23 @@ product once. A product still carrying placeholder ids is created in Stripe
 on that save, and its real product and price ids are written back to KV.
 Products created after the key is set behave normally.
 
-## Webhook Setup (Optional)
+## Webhook Setup (required for fraud screening)
 
-Webhooks allow you to track order completion and payment events in real-time.
+`POST /api/stripe-webhook` (`src/routes/webhooks/stripe.js`) drives Kount fraud
+screening and refund confirmation. The exact URL is shown read-only in
+**Admin → Developer settings → Fraud screening (Kount)**.
 
-### Setting Up Webhooks
+1. **Stripe Dashboard** → **Developers** → **Webhooks** → **Add endpoint** with that URL.
+2. **Events**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+   `checkout.session.async_payment_failed`, `checkout.session.expired`,
+   `payment_intent.payment_failed`, `refund.created`, `refund.updated`,
+   `refund.failed`, `charge.refund.updated`.
+3. Save the signing secret as `STRIPE_WEBHOOK_SECRET` (Worker secret or Developer settings).
 
-1. **Stripe Dashboard** → **Developers** → **Webhooks**
-2. **Add Endpoint**: `https://your-project.workers.dev/api/stripe-webhook`
-3. **Select Events**:
-   - `checkout.session.completed` - Fired when a checkout session is completed
-   - `payment_intent.succeeded` - Fired when a payment is successfully processed
-
-### Webhook Security
-
-Stripe webhooks include a signature that verifies the request came from Stripe. OpenShop validates this signature to ensure webhook security.
-
-### Handling Webhook Events
-
-You can extend OpenShop to handle webhook events by modifying the webhook handler in `src/routes/public/checkout.js`. Common use cases:
-
-- Update order status in your system
-- Send confirmation emails
-- Update inventory
-- Trigger fulfillment processes
+The signature is verified over the original request bytes. Without a secret
+the endpoint returns 503; an invalid signature returns 400. Duplicate
+deliveries repeat no payment or fulfillment effects. Kount decisions, refunds
+and the fulfillment gate are described in [KOUNT.md](./KOUNT.md).
 
 ## Payment Flow
 
@@ -121,7 +114,7 @@ You can extend OpenShop to handle webhook events by modifying the webhook handle
 3. **Stripe Checkout** - Customer enters payment details on Stripe's secure page
 4. **Payment Processing** - Stripe processes the payment
 5. **Success Redirect** - Customer redirected to success page
-6. **Webhook Notification** - (Optional) Your server notified of payment completion
+6. **Webhook Notification** - `checkout.session.completed` starts Kount screening; fulfillment stays blocked until it allows release ([KOUNT.md](./KOUNT.md))
 
 ### Checkout Session Configuration
 

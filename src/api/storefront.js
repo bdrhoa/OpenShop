@@ -1,6 +1,7 @@
 // Storefront API client
 import apiClient from './client.js'
 import { API_ENDPOINTS } from './endpoints.js'
+import { getCheckoutDeviceFields } from '../lib/kountDdc.js'
 
 export const storefrontAPI = {
   /**
@@ -22,14 +23,14 @@ export const storefrontAPI = {
   /**
    * Create checkout session
    */
-  createCheckoutSession: (priceId) => 
-    apiClient.post(API_ENDPOINTS.checkout.createSession, { priceId }),
+  createCheckoutSession: async (priceId) =>
+    apiClient.post(API_ENDPOINTS.checkout.createSession, { priceId, ...(await getCheckoutDeviceFields()) }),
 
   /**
    * Create cart checkout session
    */
-  createCartCheckoutSession: (items) => 
-    apiClient.post(API_ENDPOINTS.checkout.createCartSession, { items }),
+  createCartCheckoutSession: async (items) =>
+    apiClient.post(API_ENDPOINTS.checkout.createCartSession, { items, ...(await getCheckoutDeviceFields()) }),
 
   /**
    * Get checkout session

@@ -6,6 +6,7 @@ import { errorHandler } from './middleware/errorHandler.js'
 import { verifyAdminAuth, UNAUTHENTICATED_ADMIN_PATHS } from './middleware/auth.js'
 import { productLimitMiddleware } from './middleware/productLimit.js'
 import { registerRoutes } from './routes/index.js'
+import { runScheduledFraudRecovery } from './routes/scheduled.js'
 
 const app = new Hono()
 
@@ -130,4 +131,14 @@ app.get('*', async (c) => {
   }
 })
 
-export default app
+// Cron trigger (wrangler `[triggers] crons`): independent recovery for
+// Kount reporting, unresolved screening, unconfirmed refunds and deferred
+// provider events. Does not depend on another buyer request or webhook.
+export default {
+  fetch: app.fetch,
+  scheduled(controller, env, ctx) {
+    ctx.waitUntil(runScheduledFraudRecovery(env, controller?.scheduledTime))
+  },
+}
+
+export { app }

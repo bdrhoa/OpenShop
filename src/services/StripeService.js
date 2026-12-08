@@ -44,10 +44,26 @@ export const STRIPE_METADATA_KEY_LIMIT = 50
 
 /**
  * Per-item keys are item_N_name / variant1 / variant2 (up to 3).
- * Reserve 3 summary keys + 2 overflow keys so the worst case stays at 50:
- * 3 + 2 + (15 * 3) = 50.
+ * Reserve 3 summary keys + 2 overflow keys + 2 fraud-screening keys
+ * (kount_session_id, kount_ddc_status) so the worst case stays under 50:
+ * 3 + 2 + 2 + (14 * 3) = 49.
  */
-export const CART_METADATA_DETAILED_ITEM_LIMIT = 15
+export const CART_METADATA_DETAILED_ITEM_LIMIT = 14
+
+/**
+ * Checkout Session metadata carrying the browser DDC handoff to the Stripe
+ * webhook. Only a validated Kount session ID is ever written; a missing or
+ * failed collection is recorded as a status, never as a placeholder ID.
+ *
+ * @param {{kountSessionId?: string|null, ddcStatus?: string|null}} [fraudContext]
+ */
+export function buildFraudMetadata(fraudContext) {
+  if (!fraudContext) return {}
+  const metadata = {}
+  if (fraudContext.kountSessionId) metadata.kount_session_id = fraudContext.kountSessionId
+  if (fraudContext.ddcStatus) metadata.kount_ddc_status = fraudContext.ddcStatus
+  return metadata
+}
 
 function clipMeta(value) {
   return String(value || '').slice(0, 500)
@@ -219,9 +235,13 @@ export class StripeService {
   /**
    * Create checkout session for single item
    */
-  async createCheckoutSession(priceId) {
+  async createCheckoutSession(priceId, fraudContext) {
     this.assertCheckoutAvailable()
+    const fraudMetadata = buildFraudMetadata(fraudContext)
+    // Capture behavior is unchanged: hosted Checkout in `payment` mode with
+    // Stripe's default automatic capture (post_immediate_capture).
     return await this.stripe.checkout.sessions.create({
+      ...(Object.keys(fraudMetadata).length ? { metadata: fraudMetadata } : {}),
       payment_method_types: ['card'],
       line_items: [{ price: priceId, quantity: 1 }],
       mode: 'payment',
@@ -237,7 +257,7 @@ export class StripeService {
   /**
    * Create checkout session for cart
    */
-  async createCartCheckoutSession(items) {
+  async createCartCheckoutSession(items, fraudContext) {
     this.assertCheckoutAvailable()
     const lineItems = items.map(item => {
       // When using price IDs, you cannot set description, name, images, etc. directly
@@ -264,7 +284,7 @@ export class StripeService {
       billing_address_collection: 'required',
       success_url: `${this.siteUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${this.siteUrl}/`,
-      metadata: buildCartCheckoutMetadata(items),
+      metadata: { ...buildCartCheckoutMetadata(items), ...buildFraudMetadata(fraudContext) },
     })
   }
 
@@ -320,6 +340,68 @@ export class StripeService {
     return await this.stripe.paymentIntents.retrieve(paymentIntentId, {
       expand: ['shipping']
     })
+  }
+
+  /**
+   * Checkout Session with the PaymentIntent and its latest Charge expanded,
+   * for fraud screening (payment identity, AVS/CVV, authorization code).
+   */
+  async retrieveCheckoutSessionForScreening(sessionId) {
+    this.assertCheckoutAvailable()
+    return await this.stripe.checkout.sessions.retrieve(sessionId, {
+      expand: ['payment_intent', 'payment_intent.latest_charge'],
+    })
+  }
+
+  /** Checkout Session that created a PaymentIntent, if any. */
+  async findCheckoutSessionByPaymentIntent(paymentIntentId) {
+    this.assertCheckoutAvailable()
+    const list = await this.stripe.checkout.sessions.list({ payment_intent: paymentIntentId, limit: 1 })
+    return list?.data?.[0] || null
+  }
+
+  async retrieveCharge(chargeId) {
+    this.assertCheckoutAvailable()
+    return await this.stripe.charges.retrieve(chargeId)
+  }
+
+  /**
+   * Refund a captured PaymentIntent. The idempotency key makes a repeated
+   * request (redelivery, recovery after a crash) return the same refund
+   * instead of moving money twice.
+   */
+  async createRefund({ paymentIntentId, idempotencyKey, metadata }) {
+    this.assertCheckoutAvailable()
+    return await this.stripe.refunds.create(
+      { payment_intent: paymentIntentId, metadata },
+      { idempotencyKey },
+    )
+  }
+
+  async retrieveRefund(refundId) {
+    this.assertCheckoutAvailable()
+    return await this.stripe.refunds.retrieve(refundId)
+  }
+
+  async listRefundsForPaymentIntent(paymentIntentId) {
+    this.assertCheckoutAvailable()
+    const list = await this.stripe.refunds.list({ payment_intent: paymentIntentId, limit: 100 })
+    return list?.data || []
+  }
+
+  /**
+   * Verify a Stripe webhook signature over the original request bytes and
+   * return the parsed event. Throws on a bad signature or stale timestamp.
+   */
+  async constructWebhookEvent(rawBody, signatureHeader, webhookSecret) {
+    const client = this.stripe || new Stripe('sk_webhook_verification_only')
+    return await client.webhooks.constructEventAsync(
+      rawBody,
+      signatureHeader,
+      webhookSecret,
+      undefined,
+      Stripe.createSubtleCryptoProvider(),
+    )
   }
 
   /**

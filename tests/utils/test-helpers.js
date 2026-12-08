@@ -358,3 +358,21 @@ export async function setupCollectionInKV(kv, collection) {
   }
 }
 
+
+/**
+ * Seed a captured order whose Kount screening is complete, as the Stripe and
+ * Kount webhooks would leave it. Defaults to an APPROVE decision.
+ */
+export async function seedScreenedOrder(kv, orderId, { decision = 'APPROVE', reviewStatus } = {}) {
+  const { emptyRecord, SCREENING_KEYS } = await import('../../src/services/ScreeningStore.js')
+  const record = emptyRecord(orderId)
+  record.payment.state = 'captured'
+  record.payment.capturedAt = new Date().toISOString()
+  record.payment.paymentIntentId = `pi_${orderId}`
+  record.screening.status = 'decided'
+  record.screening.decision = decision
+  record.screening.decisionSource = 'kount'
+  record.review.status = reviewStatus || (decision === 'REVIEW' ? 'open' : 'none')
+  await kv.put(SCREENING_KEYS.order(orderId), JSON.stringify(record))
+  return record
+}

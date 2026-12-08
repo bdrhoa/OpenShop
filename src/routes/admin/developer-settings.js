@@ -13,6 +13,7 @@ import { parseJsonBody } from '../../utils/request.js'
 import { timingSafeEqualStrings } from '../../utils/crypto.js'
 import { DEFAULT_ADMIN_PASSWORD } from '../../config/index.js'
 import { purgeAdminSessions } from '../../middleware/auth.js'
+import { KOUNT_WEBHOOK_PATH, STRIPE_WEBHOOK_PATH, webhookUrl } from '../../config/kount.js'
 import {
   DeveloperSettingsService,
   hashPassword,
@@ -49,9 +50,21 @@ async function verifyCurrentAdminPassword(c, currentPassword) {
 
 // Current settings. Secret values are never returned — only whether each is
 // set, and whether it came from settings or the environment.
+/**
+ * Actual public webhook URLs (display-only), derived from the effective
+ * SITE_URL, falling back to this request's origin.
+ */
+async function webhookUrls(c) {
+  const siteUrl = (await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL')) || new URL(c.req.url).origin
+  return {
+    kount: webhookUrl(siteUrl, KOUNT_WEBHOOK_PATH),
+    stripe: webhookUrl(siteUrl, STRIPE_WEBHOOK_PATH),
+  }
+}
+
 router.get('/', asyncHandler(async (c) => {
   const service = new DeveloperSettingsService(getKVNamespace(c.env))
-  return c.json({ fields: await service.getPublicView(c.env) })
+  return c.json({ fields: await service.getPublicView(c.env), webhooks: await webhookUrls(c) })
 }))
 
 // Update non-password settings. An empty string clears an override.
@@ -63,7 +76,7 @@ router.put('/', asyncHandler(async (c) => {
 
   const service = new DeveloperSettingsService(getKVNamespace(c.env))
   await service.update(updates)
-  return c.json({ fields: await service.getPublicView(c.env) })
+  return c.json({ fields: await service.getPublicView(c.env), webhooks: await webhookUrls(c) })
 }))
 
 // Change the admin password.

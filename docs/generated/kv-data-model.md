@@ -96,3 +96,21 @@ Only known root props are kept; unknown keys are dropped during sanitization (`v
 Store settings and admin tokens may use additional keys via `src/services/StoreSettingsService.js` and auth middleware—grep `namespace.put` in `src/` when extending this doc.
 
 **Generated:** manually curated (not auto-synced). Flag drift in [tech-debt-tracker.md](../exec-plans/tech-debt-tracker.md).
+
+## Fraud screening keys (Kount)
+
+Source of truth: `src/services/ScreeningStore.js` (`SCREENING_KEYS`) and
+`src/services/FraudScreeningService.js`. See [KOUNT.md](../KOUNT.md).
+
+| Pattern | Value |
+|---------|-------|
+| `fraud:order:{cs_id}` | Screening record: `payment`, `device`, `screening`, `review`, `fulfillment`, `reporting`, `processedEvents`, `escalation` |
+| `fraud:handoff:{cs_id}` | Checkout-time handoff `{ kountSessionId, ddcStatus, userIp }` |
+| `fraud:kount-order:{kountOrderId}` | Checkout Session ID (webhook correlation) |
+| `fraud:recovery:{cs_id}` | Recovery index `{ dueAt, reasons }` |
+| `fraud:deferred:kount:{eventKey}` | Verified Kount event for a not-yet-known order |
+| `fraud:deferred:stripe:{refundId}` | Stripe refund event not yet correlated |
+| `fraud:payment-failure:{pi_id}` | Data-only reporting state for a refused attempt |
+| `fraud:report:{jobId}` / `fraud:report-done:{jobId}` | Open / completed Kount status-report job |
+| `order_fulfillment:{cs_id}` | Existing fulfillment record (written only when the gate allows) |
+

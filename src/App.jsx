@@ -1,4 +1,6 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
+import { useEffect } from 'react'
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom'
+import { startKountDeviceCollection } from './lib/kountDdc'
 import { CartProvider } from './contexts/CartContext'
 import { StorefrontThemeProvider } from './contexts/StorefrontThemeContext'
 import { Storefront } from './pages/storefront/Storefront'
@@ -10,11 +12,26 @@ import { ProductPage } from './pages/storefront/ProductPage'
 import { About } from './pages/storefront/About'
 import { DynamicPage } from './pages/storefront/DynamicPage'
 
+/**
+ * Start Kount device data collection on any storefront entry (home,
+ * collections, product deep links, pages, cart overlay). Admin and the
+ * post-payment success page are not checkout entry paths.
+ */
+function KountDeviceCollector() {
+  const { pathname } = useLocation()
+  const eligible = !pathname.startsWith('/admin') && !pathname.startsWith('/success')
+  useEffect(() => {
+    if (eligible) startKountDeviceCollection()
+  }, [eligible])
+  return null
+}
+
 function App() {
   return (
     <CartProvider>
       <Router>
         <StorefrontThemeProvider>
+          <KountDeviceCollector />
           <div className="min-h-screen storefront-surface">
             <Routes>
               {/* Storefront Routes */}

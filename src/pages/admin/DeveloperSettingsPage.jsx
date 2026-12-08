@@ -14,6 +14,7 @@ import { AdminPageHeader } from '../../components/admin/AdminPageHeader'
  */
 export function DeveloperSettingsPage() {
   const [fields, setFields] = useState(null)
+  const [webhooks, setWebhooks] = useState(null)
   const [drafts, setDrafts] = useState({})
   const [status, setStatus] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -28,6 +29,7 @@ export function DeveloperSettingsPage() {
     const data = await adminApiRequest('/api/admin/developer-settings')
     const body = await data.json()
     setFields(body.fields)
+    setWebhooks(body.webhooks || null)
   }
 
   useEffect(() => {
@@ -49,10 +51,14 @@ export function DeveloperSettingsPage() {
         method: 'PUT',
         body: JSON.stringify(drafts),
       })
-      const body = await res.json()
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok || !Array.isArray(body.fields)) {
+        throw new Error(body.error || `Save failed (${res.status})`)
+      }
       setFields(body.fields)
+      setWebhooks(body.webhooks || null)
       setDrafts({})
-      setStatus({ ok: 'Saved. Changes take effect immediately.' })
+      setStatus({ ok: 'Saved. Changes take effect on the next request.' })
     } catch (err) {
       setStatus({ error: err.message })
     } finally {
@@ -94,7 +100,8 @@ export function DeveloperSettingsPage() {
     )
   }
 
-  const editable = fields.filter((f) => !f.isPassword)
+  const editable = fields.filter((f) => !f.isPassword && f.group !== 'fraud')
+  const fraudFields = fields.filter((f) => !f.isPassword && f.group === 'fraud')
 
   const MODEL_LISTS = {
     OPENROUTER_IMAGE_MODEL: { list: 'imageModels', current: 'currentImageModel' },
@@ -124,6 +131,79 @@ export function DeveloperSettingsPage() {
     )
   }
 
+
+  const renderField = (field) => {
+    const modelKeys = modelOptions ? MODEL_LISTS[field.key] : undefined
+    const useSelect = Boolean(modelKeys) && (
+      (modelOptions?.[modelKeys.list] || []).length > 0 ||
+      Boolean(modelOptions?.[modelKeys.current])
+    )
+    const draftValue = drafts[field.key] ?? (field.secret ? '' : field.value ?? '')
+    const onChange = (e) => setDrafts({ ...drafts, [field.key]: e.target.value })
+
+    let control
+    if (useSelect) {
+      control = renderModelSelect(field, modelKeys)
+    } else if (field.options) {
+      control = (
+        <select id={`ds-${field.key}`} value={draftValue} onChange={onChange} className="admin-select mt-1 w-full">
+          <option value="">{`Not set (use environment${field.default ? `, default ${field.default}` : ''})`}</option>
+          {field.options.map((option) => (
+            <option key={option} value={option}>{option}</option>
+          ))}
+        </select>
+      )
+    } else if (field.multiline) {
+      control = (
+        <textarea
+          id={`ds-${field.key}`}
+          value={draftValue}
+          onChange={onChange}
+          rows={4}
+          spellCheck={false}
+          placeholder="Not set"
+          className="admin-input mt-1 w-full font-mono text-xs"
+        />
+      )
+    } else {
+      control = (
+        <Input
+          id={`ds-${field.key}`}
+          type={field.secret ? 'password' : 'text'}
+          autoComplete="off"
+          value={draftValue}
+          placeholder={
+            field.secret
+              ? (field.configured ? '•••••••• (set — type to replace)' : 'Not set')
+              : 'Not set'
+          }
+          onChange={onChange}
+          className="mt-1"
+        />
+      )
+    }
+
+    return (
+      <div key={field.key}>
+        <label
+          htmlFor={`ds-${field.key}`}
+          className="block text-sm font-medium text-[var(--os-color-text)]"
+        >
+          {field.label}
+        </label>
+        {control}
+        <p className="mt-1 text-xs text-[var(--admin-text-muted)]">
+          {field.source === 'settings' && 'Set here.'}
+          {field.source === 'environment' && 'Currently from the Worker environment.'}
+          {field.source === 'unset' && (field.default ? `Not configured — default ${field.default}.` : 'Not configured.')}
+        </p>
+        {field.envError && (
+          <p role="alert" className="mt-1 text-xs text-[var(--admin-error)]">Environment value is invalid: {field.envError}</p>
+        )}
+      </div>
+    )
+  }
+
   return (
     <section className="admin-section max-w-2xl space-y-5">
       <AdminPageHeader
@@ -132,44 +212,39 @@ export function DeveloperSettingsPage() {
       />
 
       <div className="mt-5 space-y-4">
-        {editable.map((field) => {
-          const modelKeys = modelOptions ? MODEL_LISTS[field.key] : undefined
-          const useSelect = Boolean(modelKeys) && (
-            (modelOptions?.[modelKeys.list] || []).length > 0 ||
-            Boolean(modelOptions?.[modelKeys.current])
-          )
+        {editable.map(renderField)}
+      </div>
 
-          return (
-          <div key={field.key}>
-            <label
-              htmlFor={`ds-${field.key}`}
-              className="block text-sm font-medium text-[var(--os-color-text)]"
-            >
-              {field.label}
-            </label>
-            {useSelect ? renderModelSelect(field, modelKeys) : (
-            <Input
-              id={`ds-${field.key}`}
-              type={field.secret ? 'password' : 'text'}
-              autoComplete="off"
-              value={drafts[field.key] ?? (field.secret ? '' : field.value ?? '')}
-              placeholder={
-                field.secret
-                  ? (field.configured ? '•••••••• (set — type to replace)' : 'Not set')
-                  : 'Not set'
-              }
-              onChange={(e) => setDrafts({ ...drafts, [field.key]: e.target.value })}
-              className="mt-1"
-            />
-            )}
-            <p className="mt-1 text-xs text-[var(--admin-text-muted)]">
-              {field.source === 'settings' && 'Set here.'}
-              {field.source === 'environment' && 'Currently from the Worker environment.'}
-              {field.source === 'unset' && 'Not configured.'}
-            </p>
-          </div>
-          )
-        })}
+      <h3 className="pt-4 text-lg font-semibold text-[var(--admin-text-primary)]">Fraud screening (Kount)</h3>
+      <p className="mt-1.5 text-sm text-[var(--admin-text-secondary)]">
+        Every paid order is screened before it can be fulfilled. Orders stay on hold while screening is
+        pending, under review, or declined. Register these URLs with each provider; they are shown for
+        reference and cannot be edited here.
+      </p>
+      {webhooks && (
+        <div className="mt-3 space-y-3">
+          {[
+            { id: 'kount', label: 'Kount webhook URL', value: webhooks.kount },
+            { id: 'stripe', label: 'Stripe webhook URL', value: webhooks.stripe },
+          ].map((w) => (
+            <div key={w.id}>
+              <label htmlFor={`ds-webhook-${w.id}`} className="block text-sm font-medium text-[var(--os-color-text)]">
+                {w.label}
+              </label>
+              <Input
+                id={`ds-webhook-${w.id}`}
+                data-testid={`webhook-url-${w.id}`}
+                readOnly
+                value={w.value || 'Set SITE_URL to show this URL'}
+                onFocus={(e) => e.target.select()}
+                className="mt-1 font-mono text-xs"
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mt-4 space-y-4">
+        {fraudFields.map(renderField)}
       </div>
 
       {status?.error && (

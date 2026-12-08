@@ -7,12 +7,44 @@ import { parseJsonBody } from '../../utils/request.js'
 import { resolveSetting } from '../../services/DeveloperSettingsService.js'
 import { getKVNamespace } from '../../utils/kv.js'
 import { CART_MAX_ITEMS, CART_MAX_ITEM_QUANTITY } from '../../config/index.js'
+import { FraudScreeningService, normalizeDeviceHandoff } from '../../services/FraudScreeningService.js'
+
+/**
+ * Browser DDC handoff fields sent by every storefront checkout path
+ * (ProductCard Buy Now, Product Page Buy Now, Cart). Malformed IDs are
+ * dropped and recorded as `invalid`; a missing ID is recorded as missing or
+ * with the browser-reported failure status. Checkout is never blocked by DDC.
+ */
+function readDeviceHandoff(body) {
+  return normalizeDeviceHandoff({
+    kountSessionId: body?.kountSessionId,
+    ddcStatus: body?.kountDdcStatus,
+  })
+}
+
+/** Persist IP + DDC context for screening; failures must not block checkout. */
+async function recordHandoff(c, sessionId, device) {
+  try {
+    const kv = getKVNamespace(c.env)
+    if (!kv) return
+    const screening = new FraudScreeningService({ kv, payments: null, kountConfig: null })
+    await screening.recordCheckoutHandoff(sessionId, {
+      userIp: c.req.header('CF-Connecting-IP') || null,
+      kountSessionId: device.kountSessionId,
+      ddcStatus: device.ddcStatus,
+    })
+  } catch (error) {
+    console.warn('[checkout] could not record fraud handoff', error?.message)
+  }
+}
 
 const router = new Hono()
 
 // Create checkout session (single item)
 router.post('/create-checkout-session', asyncHandler(async (c) => {
-  const { priceId } = await parseJsonBody(c)
+  const body = await parseJsonBody(c)
+  const { priceId } = body
+  const device = readDeviceHandoff(body)
   
   // Validate and trim priceId
   if (!priceId || typeof priceId !== 'string') {
@@ -39,13 +71,16 @@ router.post('/create-checkout-session', asyncHandler(async (c) => {
     await resolveSetting(getKVNamespace(c.env), c.env, 'STRIPE_SECRET_KEY'),
     await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
   )
-  const session = await stripeService.createCheckoutSession(trimmedPriceId)
+  const session = await stripeService.createCheckoutSession(trimmedPriceId, device)
+  await recordHandoff(c, session.id, device)
   return c.json({ sessionId: session.id, url: session.url })
 }))
 
 // Create cart checkout session
 router.post('/create-cart-checkout-session', asyncHandler(async (c) => {
-  const { items } = await parseJsonBody(c)
+  const body = await parseJsonBody(c)
+  const { items } = body
+  const device = readDeviceHandoff(body)
   
   // Validate items array
   if (!items || !Array.isArray(items) || items.length === 0) {
@@ -94,7 +129,8 @@ router.post('/create-cart-checkout-session', asyncHandler(async (c) => {
     await resolveSetting(getKVNamespace(c.env), c.env, 'STRIPE_SECRET_KEY'),
     await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
   )
-  const session = await stripeService.createCartCheckoutSession(normalizedItems)
+  const session = await stripeService.createCartCheckoutSession(normalizedItems, device)
+  await recordHandoff(c, session.id, device)
   return c.json({ sessionId: session.id, url: session.url })
 }))
 

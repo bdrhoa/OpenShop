@@ -6,6 +6,21 @@ import { adminApiRequest } from '../../lib/auth'
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader'
 import { X, ShoppingBag, Check } from 'lucide-react'
 
+/** Fraud-screening status from the server (eligibility is enforced there). */
+function FraudBadge({ fraud }) {
+  const tone = fraud.eligible
+    ? 'bg-[var(--admin-success-bg)] text-[var(--admin-success)]'
+    : 'bg-[var(--admin-warning-bg,#fef3c7)] text-[var(--admin-warning,#b45309)]'
+  return (
+    <span
+      data-testid="fraud-status"
+      className={`mb-1 inline-flex w-fit items-center rounded-full px-2 py-0.5 text-xs font-medium ${tone}`}
+    >
+      {fraud.label}
+    </span>
+  )
+}
+
 export function FulfillmentPage() {
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
@@ -57,7 +72,10 @@ export function FulfillmentPage() {
       const res = await adminApiRequest(`/api/admin/analytics/orders/${orderId}/fulfill`, {
         method: 'POST',
       })
-      if (!res.ok) throw new Error('Failed to fulfill order')
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.error || 'Failed to fulfill order')
+      }
       await fetchOrders(direction, cursorNext || cursorPrev)
       setIsModalOpen(false)
       setSelectedOrder(null)
@@ -351,6 +369,7 @@ export function FulfillmentPage() {
                         >
                           {order.fulfillment?.fulfilled ? 'Fulfilled' : 'Open'}
                         </span>
+                        {!order.fulfillment?.fulfilled && order.fraud && <FraudBadge fraud={order.fraud} />}
                         <span className="text-xs text-[var(--admin-text-muted)]">
                           {new Date(order.created * 1000).toLocaleString()}
                         </span>
@@ -551,7 +570,13 @@ export function FulfillmentPage() {
 
             <div className="p-5 border-t border-[var(--admin-border-primary)] flex justify-between items-center">
               {!selectedOrder.fulfillment?.fulfilled ? (
-                <div className="text-sm text-[var(--admin-text-secondary)]">This order is ready for fulfillment</div>
+                selectedOrder.fraud?.eligible ? (
+                  <div className="text-sm text-[var(--admin-text-secondary)]">This order is ready for fulfillment</div>
+                ) : (
+                  <div className="text-sm text-[var(--admin-warning,#b45309)]" data-testid="fulfillment-hold">
+                    On hold: {selectedOrder.fraud?.label || 'Awaiting fraud screening'}
+                  </div>
+                )
               ) : (
                 <div className="inline-flex items-center gap-1 text-sm text-[var(--admin-success)] font-medium">
                   <Check className="h-4 w-4" />
@@ -568,7 +593,12 @@ export function FulfillmentPage() {
                   </Button>
                 )}
                 {!selectedOrder.fulfillment?.fulfilled && (
-                  <Button onClick={() => fulfillOrder(selectedOrder.id)} size="sm">
+                  <Button
+                    onClick={() => fulfillOrder(selectedOrder.id)}
+                    size="sm"
+                    disabled={!selectedOrder.fraud?.eligible}
+                    title={selectedOrder.fraud?.eligible ? undefined : selectedOrder.fraud?.label}
+                  >
                     Fulfill Order
                   </Button>
                 )}
