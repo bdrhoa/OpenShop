@@ -393,6 +393,39 @@ export class StripeService {
    * Verify a Stripe webhook signature over the original request bytes and
    * return the parsed event. Throws on a bad signature or stale timestamp.
    */
+  /** All webhook endpoints on the account (auto-paginated, capped). */
+  async listWebhookEndpoints({ max = 200 } = {}) {
+    return await this.stripe.webhookEndpoints.list({ limit: 100 }).autoPagingToArray({ limit: max })
+  }
+
+  /**
+   * Create a webhook endpoint. Stripe returns the signing secret only in this
+   * response; the caller must store it before anything else.
+   */
+  async createWebhookEndpoint({ url, events, description, metadata }) {
+    return await this.stripe.webhookEndpoints.create({
+      url,
+      enabled_events: [...events],
+      description,
+      metadata,
+      // Payloads in the version this SDK (and the handlers) were written for.
+      api_version: Stripe.API_VERSION,
+    })
+  }
+
+  async updateWebhookEndpoint(id, { events, description, metadata }) {
+    return await this.stripe.webhookEndpoints.update(id, {
+      enabled_events: [...events],
+      disabled: false,
+      ...(description ? { description } : {}),
+      ...(metadata ? { metadata } : {}),
+    })
+  }
+
+  async deleteWebhookEndpoint(id) {
+    return await this.stripe.webhookEndpoints.del(id)
+  }
+
   async constructWebhookEvent(rawBody, signatureHeader, webhookSecret) {
     const client = this.stripe || new Stripe('sk_webhook_verification_only')
     return await client.webhooks.constructEventAsync(

@@ -92,14 +92,21 @@ recovery) rather than retrying early.
 | `GET /api/admin/analytics/orders` | same | Each order carries `fraud` (status + eligibility). |
 | `GET /api/admin/fraud/orders/:orderId` | `src/routes/admin/fraud.js` | Screening summary for one order. |
 | `POST /api/admin/fraud/recovery` | same | Run recovery now (same work as the cron). |
+| `POST /api/admin/developer-settings/stripe-webhook` | `src/routes/admin/developer-settings.js` → `src/services/StripeWebhookRegistrationService.js` | **Register Stripe webhook** button: creates (or repairs) the Stripe endpoint for `/api/stripe-webhook` with the store's own key and saves `STRIPE_WEBHOOK_SECRET` server-side. Body `{ rotate?: true }` forces a new endpoint + secret. |
 | `GET/PUT /api/admin/developer-settings` | `src/routes/admin/developer-settings.js` | Includes `webhooks: { kount, stripe }` — the real URLs, shown read-only. |
 
 Stripe events handled: `checkout.session.completed`,
 `checkout.session.async_payment_succeeded`,
 `checkout.session.async_payment_failed`, `checkout.session.expired`,
 `payment_intent.payment_failed`, `refund.created`, `refund.updated`,
-`refund.failed`, `charge.refund.updated`. Configure these on the Stripe
-endpoint.
+`refund.failed`, `charge.refund.updated` (`STRIPE_WEBHOOK_EVENTS` in
+`src/config/kount.js`). Register the endpoint with **Admin → Developer
+settings → Register Stripe webhook**: it subscribes exactly these events
+(pinned to the SDK's API version), stores the signing secret without
+returning it, repairs an existing endpoint on a second click, and replaces
+older OpenShop-created endpoints (metadata `openshop_managed=true`) whose
+secret is unknown. Endpoints at the same URL that OpenShop did not create are
+left alone and reported.
 
 Kount events: only status changes are acted on — `fieldName: "status"` with
 `newValue` `APPROVE` or `DECLINE`, correlated by `kountOrderId` (or `orderId`)

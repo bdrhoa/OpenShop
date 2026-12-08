@@ -68,6 +68,26 @@ export const KOUNT_WEBHOOK_PATH = '/api/kount-webhook'
 export const STRIPE_WEBHOOK_PATH = '/api/stripe-webhook'
 
 /**
+ * Stripe events /api/stripe-webhook handles. The admin "Register Stripe
+ * webhook" action subscribes exactly these; keep in step with the switch in
+ * src/routes/webhooks/stripe.js (a test checks they match).
+ */
+export const STRIPE_WEBHOOK_EVENTS = Object.freeze([
+  'checkout.session.completed',
+  'checkout.session.async_payment_succeeded',
+  'checkout.session.async_payment_failed',
+  'checkout.session.expired',
+  'payment_intent.payment_failed',
+  'refund.created',
+  'refund.updated',
+  'refund.failed',
+  'charge.refund.updated',
+])
+
+/** Metadata marking a Stripe webhook endpoint OpenShop created itself. */
+export const STRIPE_WEBHOOK_MANAGED_METADATA = Object.freeze({ openshop_managed: 'true', openshop_purpose: 'kount_fraud_screening' })
+
+/**
  * Developer-settings field definitions for the Kount integration and the
  * Stripe webhook it depends on. `options` renders as a select in the admin
  * UI; `agentWritable: false` keeps the store agent from changing fraud

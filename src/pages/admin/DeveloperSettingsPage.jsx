@@ -19,6 +19,8 @@ export function DeveloperSettingsPage() {
   const [status, setStatus] = useState(null)
   const [saving, setSaving] = useState(false)
   const [modelOptions, setModelOptions] = useState(null)
+  const [registering, setRegistering] = useState(false)
+  const [registration, setRegistration] = useState(null)
 
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -63,6 +65,31 @@ export function DeveloperSettingsPage() {
       setStatus({ error: err.message })
     } finally {
       setSaving(false)
+    }
+  }
+
+  // Create (or repair) the Stripe webhook endpoint with the store's own
+  // Stripe key. The server stores the signing secret; it never reaches here.
+  async function registerStripeWebhook({ rotate = false } = {}) {
+    if (rotate && !window.confirm('Create a new Stripe webhook endpoint and signing secret? The old OpenShop endpoint at this URL will be deleted.')) return
+    setRegistering(true)
+    setRegistration(null)
+    try {
+      const res = await adminApiRequest('/api/admin/developer-settings/stripe-webhook', {
+        method: 'POST',
+        body: JSON.stringify({ rotate }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok || !body.registration) {
+        throw new Error(body.error || `Registration failed (${res.status})`)
+      }
+      if (Array.isArray(body.fields)) setFields(body.fields)
+      if (body.webhooks) setWebhooks(body.webhooks)
+      setRegistration({ ok: body.registration })
+    } catch (err) {
+      setRegistration({ error: err.message })
+    } finally {
+      setRegistering(false)
     }
   }
 
@@ -218,8 +245,8 @@ export function DeveloperSettingsPage() {
       <h3 className="pt-4 text-lg font-semibold text-[var(--admin-text-primary)]">Fraud screening (Kount)</h3>
       <p className="mt-1.5 text-sm text-[var(--admin-text-secondary)]">
         Every paid order is screened before it can be fulfilled. Orders stay on hold while screening is
-        pending, under review, or declined. Register these URLs with each provider; they are shown for
-        reference and cannot be edited here.
+        pending, under review, or declined. Register the Kount URL with Kount; the Stripe webhook can be
+        registered from here. The URLs are shown for reference and cannot be edited.
       </p>
       {webhooks && (
         <div className="mt-3 space-y-3">
@@ -243,6 +270,48 @@ export function DeveloperSettingsPage() {
           ))}
         </div>
       )}
+      {webhooks && (() => {
+        const stripeKeySet = fields.some((f) => f.key === 'STRIPE_SECRET_KEY' && f.configured)
+        const secretSet = fields.some((f) => f.key === 'STRIPE_WEBHOOK_SECRET' && f.configured)
+        const r = registration?.ok
+        return (
+          <div className="mt-4 rounded-md border border-[var(--admin-border-primary)] p-3" data-testid="stripe-webhook-registration">
+            <p className="text-sm text-[var(--admin-text-secondary)]">
+              {secretSet
+                ? 'A Stripe webhook signing secret is saved. Register again to repair the endpoint\'s events.'
+                : 'Stripe is not sending events to this store yet. Register the webhook so paid orders are screened.'}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                type="button"
+                data-testid="register-stripe-webhook"
+                onClick={() => registerStripeWebhook()}
+                disabled={registering || !stripeKeySet || !webhooks.stripe}
+              >
+                {registering ? 'Registering…' : 'Register Stripe webhook'}
+              </Button>
+              {secretSet && (
+                <Button type="button" variant="outline" onClick={() => registerStripeWebhook({ rotate: true })} disabled={registering || !stripeKeySet}>
+                  Replace endpoint and secret
+                </Button>
+              )}
+            </div>
+            {!stripeKeySet && (
+              <p className="mt-2 text-xs text-[var(--admin-text-secondary)]">Save a Stripe secret key first.</p>
+            )}
+            {r && (
+              <p role="status" className="mt-2 text-sm text-[var(--admin-text-secondary)]">
+                {r.status === 'created' ? 'Webhook endpoint created' : 'Webhook endpoint updated'} ({r.livemode ? 'live' : 'test'} mode, {r.endpointId}) with {r.events.length} events. The signing secret is saved.
+                {r.removedEndpointIds.length > 0 && ` Removed ${r.removedEndpointIds.length} older OpenShop endpoint(s).`}
+                {r.otherEndpointIds.length > 0 && ` ${r.otherEndpointIds.length} other endpoint(s) at this URL were not created by OpenShop; delete them in the Stripe Dashboard if their deliveries fail.`}
+              </p>
+            )}
+            {registration?.error && (
+              <p role="alert" className="mt-2 text-sm text-[var(--admin-error)]">{registration.error}</p>
+            )}
+          </div>
+        )
+      })()}
       <div className="mt-4 space-y-4">
         {fraudFields.map(renderField)}
       </div>

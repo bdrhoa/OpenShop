@@ -18,6 +18,8 @@ import {
   DeveloperSettingsService,
   hashPassword,
 } from '../../services/DeveloperSettingsService.js'
+import { StripeService } from '../../services/StripeService.js'
+import { StripeWebhookRegistrationService } from '../../services/StripeWebhookRegistrationService.js'
 
 const router = new Hono()
 
@@ -77,6 +79,26 @@ router.put('/', asyncHandler(async (c) => {
   const service = new DeveloperSettingsService(getKVNamespace(c.env))
   await service.update(updates)
   return c.json({ fields: await service.getPublicView(c.env), webhooks: await webhookUrls(c) })
+}))
+
+// Register (or repair) this store's Stripe webhook endpoint using the
+// store's own Stripe key. The signing secret is saved to settings server-side
+// and never returned. Body: { rotate?: boolean } — rotate creates a new
+// endpoint and secret even when one already works.
+//
+// POST /api/admin/developer-settings/stripe-webhook
+router.post('/stripe-webhook', asyncHandler(async (c) => {
+  const body = await c.req.json().catch(() => ({}))
+  const kv = getKVNamespace(c.env)
+  const stripeService = new StripeService(
+    await resolveSetting(kv, c.env, 'STRIPE_SECRET_KEY'),
+    await resolveSetting(kv, c.env, 'SITE_URL'),
+  )
+  const urls = await webhookUrls(c)
+  const registration = new StripeWebhookRegistrationService({ stripeService, kv, env: c.env })
+  const result = await registration.register({ url: urls.stripe, rotate: body?.rotate === true })
+  const service = new DeveloperSettingsService(kv)
+  return c.json({ registration: result, fields: await service.getPublicView(c.env), webhooks: urls })
 }))
 
 // Change the admin password.

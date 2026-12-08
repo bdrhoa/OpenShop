@@ -93,6 +93,14 @@ Products created after the key is set behave normally.
 screening and refund confirmation. The exact URL is shown read-only in
 **Admin → Developer settings → Fraud screening (Kount)**.
 
+**Recommended:** click **Register Stripe webhook** in that screen. The Worker
+creates the endpoint with the store's Stripe key, subscribes the events below
+and saves the signing secret as `STRIPE_WEBHOOK_SECRET`; the secret is never
+shown. Clicking again repairs the endpoint; **Replace endpoint and secret**
+rotates it. `SITE_URL` must be the public `https://` address.
+
+**Manual alternative:**
+
 1. **Stripe Dashboard** → **Developers** → **Webhooks** → **Add endpoint** with that URL.
 2. **Events**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
    `checkout.session.async_payment_failed`, `checkout.session.expired`,
