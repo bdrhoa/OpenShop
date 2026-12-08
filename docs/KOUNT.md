@@ -156,6 +156,57 @@ Recovery re-screens orders left pending/unknown, re-checks pending refunds
 with Stripe, retries open report jobs and applies deferred Kount/Stripe
 events (`fraud:recovery:<cs>` index).
 
+### What a recovery run does
+
+`FraudScreeningService.runRecovery()` (`src/services/FraudScreeningService.js`)
+works through four KV queues in order, at most 50 entries from each per run.
+It needs no buyer request or webhook, and never repeats a payment effect:
+report retries resend only the status message, and refunds go through the
+same idempotent refund step as the live path.
+
+1. **Kount status-report jobs** (`fraud:report:<id>`). Jobs not yet due
+   (`nextAttemptAt` in the future) are skipped. Each attempt has a 15 s
+   deadline (`KOUNT_REPORTING_DEADLINE_MS`).
+
+   | Result | Job state | Next attempt |
+   |--------|-----------|--------------|
+   | Kount accepted it | `confirmed`, moved to `fraud:report-done:<id>` (kept 30 days); the order's `reporting` entry is marked `confirmed` | — |
+   | Permanent 4xx (not 401/408/429), or the token request was refused | `rejected`, escalated | 1 h |
+   | Timeout, or the request may have reached Kount | `unknown` | backoff |
+   | Failed before sending | `pending` | backoff |
+   | Kount credentials not configured | `pending` (attempt not counted) | 15 min |
+
+   Backoff is 1 min, doubling per attempt, capped at 1 h. A job is
+   escalated after 12 attempts but stays open and keeps retrying.
+
+2. **Orders without a final result** (`fraud:recovery:<cs>`). Entries not yet
+   due (`dueAt`) are skipped; an entry whose order is gone is removed.
+   - Screening `unknown` with a known Kount order ID: the order is fetched
+     with `GET` and its decision applied, instead of sending a second
+     evaluation.
+   - Still `pending`, `evaluating`, `unknown` or `config_error`: screening
+     runs again. A `config_error` order is retried only once the Kount
+     settings are valid.
+   - `decided`: the decision's effects are finished: a `CAPTURED` report
+     for APPROVE/REVIEW, the refund for DECLINE.
+   - Afterwards the entry is removed, unless a refund is still unconfirmed
+     or screening is still open; then it is due again in 5 minutes
+     (reason `refund_unconfirmed` or `screening_open`).
+
+3. **Early Kount webhooks** (`fraud:deferred:kount:<kountOrderId>:<eventKey>`).
+   Each is applied once its order is known, then deleted. One still unmatched
+   after 7 days is moved to `fraud:deferred-expired:kount:<kountOrderId>:<eventKey>`
+   and logged as an error, for a person to look at.
+
+4. **Early Stripe refund events** (`fraud:deferred:stripe:<refundId>`). Once
+   the order has recorded a refund for the same PaymentIntent, the refund is
+   fetched from Stripe and applied (this is what confirms a DECLINE refund),
+   then the entry is deleted. One still unmatched after 7 days is deleted.
+
+The cron logs `[fraud-recovery] run complete` with counts of report jobs,
+orders and early events handled. Without a KV binding it logs an error and
+does nothing. The admin endpoint returns the same summary as JSON.
+
 ## Browser device data collection (DDC)
 
 `src/lib/kountDdc.js`, started by `KountDeviceCollector` in `src/App.jsx` on

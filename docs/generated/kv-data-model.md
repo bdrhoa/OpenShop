@@ -108,9 +108,10 @@ Source of truth: `src/services/ScreeningStore.js` (`SCREENING_KEYS`) and
 | `fraud:handoff:{cs_id}` | Checkout-time handoff `{ kountSessionId, ddcStatus, userIp }` |
 | `fraud:kount-order:{kountOrderId}` | Checkout Session ID (webhook correlation) |
 | `fraud:recovery:{cs_id}` | Recovery index `{ dueAt, reasons }` |
-| `fraud:deferred:kount:{eventKey}` | Verified Kount event for a not-yet-known order |
+| `fraud:deferred:kount:{kountOrderId}:{eventKey}` | Verified Kount event for a not-yet-known order |
+| `fraud:deferred-expired:kount:{kountOrderId}:{eventKey}` | Kount event still unmatched after 7 days; kept for manual review |
 | `fraud:deferred:stripe:{refundId}` | Stripe refund event not yet correlated |
 | `fraud:payment-failure:{pi_id}` | Data-only reporting state for a refused attempt |
-| `fraud:report:{jobId}` / `fraud:report-done:{jobId}` | Open / completed Kount status-report job |
+| `fraud:report:{jobId}` / `fraud:report-done:{jobId}` | Open / completed Kount status-report job (done records expire after 30 days) |
 | `order_fulfillment:{cs_id}` | Existing fulfillment record (written only when the gate allows) |
 
