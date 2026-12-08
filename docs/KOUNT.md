@@ -124,8 +124,9 @@ Built by `src/lib/kountOrderPayload.js` from the expanded Checkout Session
 - `userIp` = `CF-Connecting-IP` at checkout-session creation (IPv4 only)
 - `items[]` (`id`, `name`, `description`, `price` minor units, `quantity`)
 - `fulfillment[]` (`SHIPPED`, recipient from shipping details)
-- `transactions[0]`: `processor: STRIPE`, `payment` (`type: CARD`,
-  `paymentToken` = Stripe card **fingerprint** as the persistent token,
+- `transactions[0]`: `processor: STRIPE`, `payment` (`type: TOKEN`,
+  `paymentToken` = Stripe card **fingerprint** as the persistent token
+  (`CREDIT_CARD` when Stripe gives no fingerprint),
   `last4`, `cardBrand`, expiry; no BIN, never a non-persistent ID),
   `subtotal`, `orderTotal`, `currency`, `tax`, `billedPerson`,
   `authorizationStatus` (`APPROVED`, CVV/AVS from card checks, auth code,
@@ -178,8 +179,8 @@ every storefront route (not `/admin`, not `/success`), using
 - **KV has no compare-and-swap.** Writes are serialized per key within one
   isolate and transitions are monotonic, but concurrent isolates can race.
   Recommended: a Durable Object per order.
-- Live Sandbox DDC (browser → `tst.kaptcha.com`) and real Kount reviewer
-  webhook delivery are **not yet verified**; pending separate authorization.
+- Live Sandbox DDC was verified on 2026-12-08 (see the exec plan). Real
+  Kount reviewer webhook delivery is **not yet verified**.
 - Kount webhook event names/payload shape are inferred; only status changes
   are processed.
 - Fallback-decided orders have no Kount order, so their status reporting is

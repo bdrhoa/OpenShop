@@ -26,7 +26,7 @@ authorizes or captures. Reference: [KOUNT.md](../../KOUNT.md).
 - [x] Cron + admin recovery entry points
 - [x] Tests with provider doubles
 - [x] Declare `p-retry` and `@kount/kount-web-client-sdk` in `package.json`
-- [ ] Live Sandbox DDC evidence (browser → `tst.kaptcha.com`) — separate authorization
+- [x] Live Sandbox DDC evidence (browser → `tst.kaptcha.com`) — 2026-12-08, below
 - [ ] Real Kount reviewer webhook delivery — separate authorization
 - [ ] Durable Object per order to replace KV read-modify-write
 - [ ] Add cron trigger to `template.toml.example` / `scripts/setup.js`
@@ -53,3 +53,21 @@ npm run lint
 npm run build
 npm run build:worker
 ```
+
+## Live Sandbox evidence (2026-12-08)
+
+Deployed `kount-poc-run-120701` at `365dd31`, Stripe test mode, Kount Sandbox.
+
+| Check | Observed |
+|-------|----------|
+| SDK + CSP in the served bundle | `tst.kaptcha.com` `/session/<id>`, `/cs/config`, `/cs/*cookie` → 200; collector iframe carries the same ID |
+| Fresh ID per browser session | Home tab `855532d8…420e`; separate tab entering directly at `/products/:id` `05e02537…928f` |
+| Handoff | Product page Buy Now → `cs_test_a0utJYaII27P6pVx5VKmPZqeYMwaXWyviweYGVcBI155TJrA0WZS1ved29`; `fraud:handoff` `kountSessionId=05e02537…928f`, `ddcStatus=collected` |
+| Webhook → evaluation | `checkout.session.completed` processed once; Kount order `TW1WV141XJ51CR19`, 1 attempt, `decision=APPROVE`, `decisionSource=kount` |
+| Same ID at Kount | Sandbox order `deviceSessionId=05e02537c2dd85bc610d8fc2ceea928f`; `riskInquiry.device.id` present (collected before the order) |
+| Payment identity | `type=TOKEN` (fingerprint), last4/brand/expiry; `merchantTransactionId` = PaymentIntent |
+| Durable reporting | `:CAPTURED` job confirmed; Sandbox transaction status `CAPTURED` |
+
+Not covered by this run: the Cart and ProductCard paths live (covered by
+tests), REVIEW/DECLINE live, and real Kount reviewer webhook delivery.
+
