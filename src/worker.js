@@ -5,6 +5,7 @@ import { securityHeadersMiddleware } from './middleware/securityHeaders.js'
 import { errorHandler } from './middleware/errorHandler.js'
 import { verifyAdminAuth, UNAUTHENTICATED_ADMIN_PATHS } from './middleware/auth.js'
 import { productLimitMiddleware } from './middleware/productLimit.js'
+import { fraudCommand, fraudOrders } from './services/FraudOrders.js'
 import { registerRoutes } from './routes/index.js'
 
 const app = new Hono()
@@ -129,5 +130,14 @@ app.get('*', async (c) => {
     `, 500)
   }
 })
+
+export { FraudOrders } from './services/FraudOrders.js'
+
+// The scheduled sweep also covers a missed or exhausted Durable Object alarm.
+app.scheduled = async (_event, env) => {
+  if (!fraudOrders(env)) return
+  const result = await fraudCommand(env, 'recover')
+  if (!result.ok) throw new Error('Fraud recovery sweep failed')
+}
 
 export default app

@@ -4,6 +4,8 @@
 // hosted Checkout Session URL instead, and the browser simply navigates to it,
 // so the storefront needs neither Stripe.js nor a publishable key.
 
+import { getCheckoutDeviceFields } from './kountDdc.js'
+
 export function goToCheckout(session) {
   if (!session?.url) {
     throw new Error('Checkout is unavailable. Please try again.')
@@ -12,10 +14,18 @@ export function goToCheckout(session) {
 }
 
 export async function redirectToCheckout(priceId) {
-  const response = await fetch('/api/create-checkout-session', {
+  return requestCheckout('/api/create-checkout-session', { priceId })
+}
+
+export async function checkoutCart(items) {
+  return requestCheckout('/api/create-cart-checkout-session', { items })
+}
+
+async function requestCheckout(route, data) {
+  const response = await fetch(route, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ priceId }),
+    body: JSON.stringify({ ...data, ...await getCheckoutDeviceFields() }),
   })
   const session = await response.json().catch(() => ({}))
   if (!response.ok || session.error) {

@@ -14,6 +14,7 @@ import { AdminPageHeader } from '../../components/admin/AdminPageHeader'
  */
 export function DeveloperSettingsPage() {
   const [fields, setFields] = useState(null)
+  const [webhookUrls, setWebhookUrls] = useState({})
   const [drafts, setDrafts] = useState({})
   const [status, setStatus] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -28,6 +29,7 @@ export function DeveloperSettingsPage() {
     const data = await adminApiRequest('/api/admin/developer-settings')
     const body = await data.json()
     setFields(body.fields)
+    setWebhookUrls({ kount: body.kountWebhookUrl, stripe: body.stripeWebhookUrl })
   }
 
   useEffect(() => {
@@ -51,6 +53,7 @@ export function DeveloperSettingsPage() {
       })
       const body = await res.json()
       setFields(body.fields)
+      setWebhookUrls({ kount: body.kountWebhookUrl, stripe: body.stripeWebhookUrl })
       setDrafts({})
       setStatus({ ok: 'Saved. Changes take effect immediately.' })
     } catch (err) {
@@ -131,6 +134,11 @@ export function DeveloperSettingsPage() {
         description="API keys and runtime options. Values saved here take effect immediately and override the Worker environment. Clear a field to go back to the environment value."
       />
 
+      <dl className="space-y-2 text-sm">
+        <div><dt>Kount webhook URL</dt><dd className="break-all font-mono">{webhookUrls.kount}</dd></div>
+        <div><dt>Stripe webhook URL</dt><dd className="break-all font-mono">{webhookUrls.stripe}</dd></div>
+      </dl>
+
       <div className="mt-5 space-y-4">
         {editable.map((field) => {
           const modelKeys = modelOptions ? MODEL_LISTS[field.key] : undefined
@@ -147,7 +155,17 @@ export function DeveloperSettingsPage() {
             >
               {field.label}
             </label>
-            {useSelect ? renderModelSelect(field, modelKeys) : (
+            {field.choices ? (
+              <select
+                id={`ds-${field.key}`}
+                value={drafts[field.key] ?? field.value}
+                onChange={(e) => setDrafts({ ...drafts, [field.key]: e.target.value })}
+                className="admin-select mt-1 w-full"
+              >
+                <option value="">Use environment or default</option>
+                {field.choices.map(value => <option key={value}>{value}</option>)}
+              </select>
+            ) : useSelect ? renderModelSelect(field, modelKeys) : (
             <Input
               id={`ds-${field.key}`}
               type={field.secret ? 'password' : 'text'}

@@ -13,6 +13,8 @@
 //     wrangler kv key delete developer:settings --namespace-id <id> --remote
 //
 import { KV_KEYS } from '../config/index.js'
+import { fraudSettings, parseFraudSettings, validFraudSetting } from '../config/kount.js'
+import { ValidationError } from '../utils/errors.js'
 import { randomHex } from '../utils/crypto.js'
 
 /**
@@ -28,6 +30,7 @@ export const DEVELOPER_SETTING_FIELDS = [
   { key: 'OPENROUTER_IMAGE_MODEL', label: 'OpenRouter image model', secret: false },
   { key: 'OPENROUTER_MODEL', label: 'OpenRouter model (agent)', secret: false },
   { key: 'SITE_URL', label: 'Site URL', secret: false },
+  ...fraudSettings,
   { key: 'ADMIN_PASSWORD', label: 'Admin password', secret: true, password: true },
 ]
 
@@ -81,7 +84,8 @@ export class DeveloperSettingsService {
         configured: inKv || inEnv,
         source: inKv ? 'settings' : (inEnv ? 'environment' : 'unset'),
         // Non-secret values are safe to show so they can be edited in place.
-        value: field.secret ? undefined : (stored[field.key] ?? env[field.key] ?? ''),
+        choices: field.choices,
+        value: field.secret ? undefined : (stored[field.key] ?? env[field.key] ?? field.defaultValue ?? ''),
       }
     })
   }
@@ -99,7 +103,11 @@ export class DeveloperSettingsService {
       if (value === '' || value === null || value === undefined) {
         delete stored[key]
       } else {
-        stored[key] = String(value)
+        const input = String(value).trim()
+        if (fraudSettings.includes(field) && !validFraudSetting(field, input)) {
+          throw new ValidationError(`Invalid ${key}`)
+        }
+        stored[key] = fraudSettings.includes(field) ? input : String(value)
       }
     }
 
@@ -140,4 +148,9 @@ export async function resolveSetting(kvNamespace, env, key) {
     console.error(`[DeveloperSettings] KV read failed for ${key}: ${error?.message ?? error}`)
   }
   return env?.[key]
+}
+
+export async function getFraudSettings(kv, env) {
+  const stored = kv ? await new DeveloperSettingsService(kv).getRaw() : {}
+  return parseFraudSettings(stored, env)
 }

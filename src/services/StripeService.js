@@ -57,7 +57,7 @@ function clipMeta(value) {
  * Cart checkout metadata that never exceeds Stripe's 50-key limit.
  * @param {Array<{name?: string, quantity?: number, selectedVariant?: {name?: string}, selectedVariant2?: {name?: string}}>} items
  */
-export function buildCartCheckoutMetadata(items) {
+export function buildCartCheckoutMetadata(items, reserved = 0) {
   const list = Array.isArray(items) ? items : []
   const metadata = {
     order_type: 'cart_checkout',
@@ -65,7 +65,8 @@ export function buildCartCheckoutMetadata(items) {
     total_quantity: String(list.reduce((sum, item) => sum + (Number(item.quantity) || 1), 0)),
   }
 
-  const detailed = list.slice(0, CART_METADATA_DETAILED_ITEM_LIMIT)
+  const detailedLimit = Math.floor((STRIPE_METADATA_KEY_LIMIT - 5 - reserved) / 3)
+  const detailed = list.slice(0, detailedLimit)
   detailed.forEach((item, index) => {
     metadata[`item_${index}_name`] = clipMeta(item.name || `Item ${index + 1}`)
     if (item.selectedVariant?.name) {
@@ -76,16 +77,16 @@ export function buildCartCheckoutMetadata(items) {
     }
   })
 
-  if (list.length > CART_METADATA_DETAILED_ITEM_LIMIT) {
+  if (list.length > detailedLimit) {
     metadata.metadata_truncated = 'true'
-    metadata.overflow_item_count = String(list.length - CART_METADATA_DETAILED_ITEM_LIMIT)
+    metadata.overflow_item_count = String(list.length - detailedLimit)
   }
 
   return metadata
 }
 
 export class StripeService {
-  constructor(secretKey, siteUrl) {
+  constructor(secretKey, siteUrl, stripeOptions) {
     this.secretKey = secretKey
     this.isConfigured = isStripeConfigured(secretKey)
     this.isLocalNoNetwork = secretKey === LOCAL_NO_NETWORK_STRIPE_KEY
@@ -93,7 +94,7 @@ export class StripeService {
     // config.authenticator provided"), which previously surfaced as a 500 on
     // every product write. Skip the client entirely when unconfigured; the
     // methods below no-op and checkout refuses with a clear message.
-    this.stripe = this.isConfigured ? new Stripe(secretKey) : null
+    this.stripe = this.isConfigured ? new Stripe(secretKey, stripeOptions) : null
     this.siteUrl = siteUrl
   }
 
@@ -219,11 +220,12 @@ export class StripeService {
   /**
    * Create checkout session for single item
    */
-  async createCheckoutSession(priceId) {
+  async createCheckoutSession(priceId, metadata = {}) {
     this.assertCheckoutAvailable()
     return await this.stripe.checkout.sessions.create({
       payment_method_types: ['card'],
       line_items: [{ price: priceId, quantity: 1 }],
+      ...(Object.keys(metadata).length && { metadata, payment_intent_data: { metadata } }),
       mode: 'payment',
       shipping_address_collection: {
         allowed_countries: SHIPPING_COUNTRIES,
@@ -237,7 +239,7 @@ export class StripeService {
   /**
    * Create checkout session for cart
    */
-  async createCartCheckoutSession(items) {
+  async createCartCheckoutSession(items, metadata = {}) {
     this.assertCheckoutAvailable()
     const lineItems = items.map(item => {
       // When using price IDs, you cannot set description, name, images, etc. directly
@@ -264,14 +266,15 @@ export class StripeService {
       billing_address_collection: 'required',
       success_url: `${this.siteUrl}/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${this.siteUrl}/`,
-      metadata: buildCartCheckoutMetadata(items),
+      metadata: { ...buildCartCheckoutMetadata(items, Object.keys(metadata).length), ...metadata },
+      ...(Object.keys(metadata).length && { payment_intent_data: { metadata } }),
     })
   }
 
   /**
    * Get checkout session details
    */
-  async getCheckoutSession(sessionId) {
+  async getCheckoutSession(sessionId, { includeScreening = false } = {}) {
     this.assertCheckoutAvailable()
     const session = await this.stripe.checkout.sessions.retrieve(sessionId)
     return {
@@ -280,6 +283,7 @@ export class StripeService {
       currency: session.currency,
       customer_email: session.customer_details?.email,
       payment_status: session.payment_status,
+      ...(includeScreening ? { screeningRequired: session.metadata?.openshop_fraud === 'kount' } : {}),
       created: session.created
     }
   }

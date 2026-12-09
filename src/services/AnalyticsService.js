@@ -143,6 +143,7 @@ export class AnalyticsService {
     // Filter sessions by payment status and fulfillment status
     let filteredSessions = []
     const fulfillmentMap = new Map()
+    const fraudMap = new Map()
 
     const candidates = sessions.data.filter(s =>
       s.payment_status === 'paid' || s.status === 'complete' || s.status === 'completed'
@@ -151,7 +152,10 @@ export class AnalyticsService {
     if (options.kvNamespace && candidates.length > 0) {
       await Promise.all(candidates.map(async (s) => {
         const fulfillmentKey = `order_fulfillment:${s.id}`
-        const fulfillmentData = await options.kvNamespace.get(fulfillmentKey)
+        const fraud = await options.getFraud?.(s)
+        if (fraud) fraudMap.set(s.id, fraud)
+        const fulfillmentData = fraud?.fulfillment ? JSON.stringify(fraud.fulfillment)
+          : await options.kvNamespace.get(fulfillmentKey)
         if (fulfillmentData) {
           fulfillmentMap.set(s.id, fulfillmentData)
         }
@@ -237,6 +241,7 @@ export class AnalyticsService {
             email: s.customer_details?.email || null,
             address: s.customer_details?.address || null
           },
+          ...fraudMap.get(s.id),
           fulfillment: fulfillmentStatus,
           items: lineItems.data.map(li => {
             const nickname = li.price?.nickname || ''
@@ -295,6 +300,7 @@ export class AnalyticsService {
             email: s.customer_details?.email || null,
             address: s.customer_details?.address || null
           },
+          ...fraudMap.get(s.id),
           fulfillment: fulfillmentStatus,
           items: []
         }

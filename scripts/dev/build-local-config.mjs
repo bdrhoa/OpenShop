@@ -41,6 +41,17 @@ main = "src/worker.js"
 compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 
+[[durable_objects.bindings]]
+name = "FRAUD_ORDERS"
+class_name = "FraudOrders"
+
+[[migrations]]
+tag = "fraud-orders-v1"
+new_sqlite_classes = ["FraudOrders"]
+
+[triggers]
+crons = ["* * * * *"]
+
 # Local-only KV namespace (dummy id backed by .wrangler/state via --local)
 [[kv_namespaces]]
 binding = "YOUR_STORE_KV"

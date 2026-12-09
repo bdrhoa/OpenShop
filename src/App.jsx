@@ -1,4 +1,5 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
+import { useEffect } from 'react'
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom'
 import { CartProvider } from './contexts/CartContext'
 import { StorefrontThemeProvider } from './contexts/StorefrontThemeContext'
 import { Storefront } from './pages/storefront/Storefront'
@@ -10,10 +11,21 @@ import { ProductPage } from './pages/storefront/ProductPage'
 import { About } from './pages/storefront/About'
 import { DynamicPage } from './pages/storefront/DynamicPage'
 
+import { startKountDeviceCollection } from './lib/kountDdc.js'
+
+function StorefrontDeviceCollection() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    if (!/^\/admin(?:\/|$)/i.test(pathname)) void startKountDeviceCollection()
+  }, [pathname])
+  return null
+}
+
 function App() {
   return (
     <CartProvider>
       <Router>
+        <StorefrontDeviceCollection />
         <StorefrontThemeProvider>
           <div className="min-h-screen storefront-surface">
             <Routes>

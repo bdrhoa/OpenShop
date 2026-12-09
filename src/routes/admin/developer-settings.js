@@ -4,6 +4,7 @@
 // terminal. Values are stored in KV and take precedence over the equivalent
 // Worker bindings — see DeveloperSettingsService for why a Worker cannot
 // write its own secrets.
+import { KOUNT_WEBHOOK_PATH, STRIPE_WEBHOOK_PATH } from '../../config/kount.js'
 import { Hono } from 'hono'
 import { getKVNamespace } from '../../utils/kv.js'
 import { resolveSetting } from '../../services/DeveloperSettingsService.js'
@@ -19,6 +20,24 @@ import {
 } from '../../services/DeveloperSettingsService.js'
 
 const router = new Hono()
+
+async function settingsResponse(c, service) {
+  const configured = await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL')
+  let siteUrl = new URL(c.req.url)
+  if (configured) {
+    try {
+      const parsed = new URL(configured)
+      if (['http:', 'https:'].includes(parsed.protocol)) siteUrl = parsed
+    } catch {
+      // Render settings so an invalid URL can be corrected.
+    }
+  }
+  return c.json({
+    fields: await service.getPublicView(c.env),
+    kountWebhookUrl: new URL(KOUNT_WEBHOOK_PATH, siteUrl).href,
+    stripeWebhookUrl: new URL(STRIPE_WEBHOOK_PATH, siteUrl).href,
+  })
+}
 
 async function verifyCurrentAdminPassword(c, currentPassword) {
   if (!currentPassword || typeof currentPassword !== 'string') {
@@ -51,7 +70,7 @@ async function verifyCurrentAdminPassword(c, currentPassword) {
 // set, and whether it came from settings or the environment.
 router.get('/', asyncHandler(async (c) => {
   const service = new DeveloperSettingsService(getKVNamespace(c.env))
-  return c.json({ fields: await service.getPublicView(c.env) })
+  return settingsResponse(c, service)
 }))
 
 // Update non-password settings. An empty string clears an override.
@@ -63,7 +82,7 @@ router.put('/', asyncHandler(async (c) => {
 
   const service = new DeveloperSettingsService(getKVNamespace(c.env))
   await service.update(updates)
-  return c.json({ fields: await service.getPublicView(c.env) })
+  return settingsResponse(c, service)
 }))
 
 // Change the admin password.

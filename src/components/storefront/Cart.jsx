@@ -4,7 +4,7 @@ import { useCart } from '../../contexts/CartContext'
 import { Button } from '../ui/button'
 import { formatCurrency, normalizeImageUrl } from '../../lib/utils'
 import { buildCheckoutItems } from '../../lib/checkoutPayload'
-import { goToCheckout } from '../../lib/stripe'
+import { checkoutCart } from '../../lib/stripe'
 import { CART_MAX_ITEM_QUANTITY } from '../../config/index.js'
 import { X, Plus, Minus, ShoppingBag, Trash2 } from 'lucide-react'
 
@@ -24,22 +24,7 @@ export function Cart() {
 
     setIsCheckingOut(true)
     try {
-      const response = await fetch('/api/create-cart-checkout-session', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ items: checkoutItems }),
-      })
-
-      const session = await response.json().catch(() => ({}))
-
-      if (!response.ok || session.error) {
-        throw new Error(session.error || 'Error starting checkout. Please try again.')
-      }
-
-      goToCheckout(session)
-      return
+      await checkoutCart(checkoutItems)
     } catch (error) {
       console.error('Error during checkout:', error)
       setCheckoutError(error.message || 'Error starting checkout. Please try again.')

@@ -16,7 +16,10 @@ vi.mock('stripe', () => ({
       create: vi.fn().mockResolvedValue({ id: 'price_stripe' }),
       update: vi.fn(),
     },
-    checkout: { sessions: { list: vi.fn().mockResolvedValue({ data: [] }) } },
+    checkout: { sessions: {
+      list: vi.fn().mockResolvedValue({ data: [] }),
+      retrieve: vi.fn(async id => ({ id, payment_status: 'paid' })),
+    } },
     paymentIntents: { list: vi.fn().mockResolvedValue({ data: [] }) },
   })),
 }))

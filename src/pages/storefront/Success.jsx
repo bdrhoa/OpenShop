@@ -11,26 +11,36 @@ export function Success() {
   const sessionId = searchParams.get('session_id')
 
   useEffect(() => {
-    if (sessionId) {
-      fetchSessionData()
-    } else {
+    if (!sessionId) {
       setLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    let timer
+    let polls = 0
+    async function loadSession() {
+      try {
+        const response = await fetch(`/api/checkout-session/${sessionId}`, { signal: controller.signal })
+        if (response.ok) {
+          const data = await response.json()
+          if (controller.signal.aborted) return
+          setSessionData(data)
+          if (data.orderStatus === 'processing' && polls++ < 8) {
+            timer = setTimeout(loadSession, 2000)
+          }
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) console.error('Error fetching session data:', error)
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
+    }
+    void loadSession()
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
     }
   }, [sessionId])
-
-  const fetchSessionData = async () => {
-    try {
-      const response = await fetch(`/api/checkout-session/${sessionId}`)
-      if (response.ok) {
-        const data = await response.json()
-        setSessionData(data)
-      }
-    } catch (error) {
-      console.error('Error fetching session data:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
 
   if (loading) {
     return (
@@ -63,14 +73,23 @@ export function Success() {
     )
   }
 
+  const statuses = {
+    processing: 'Order processing',
+    review: 'Payment received. Order under review',
+    refund_pending: 'Order declined. Refund pending',
+    refund_failed: 'Order declined. Refund unresolved',
+    refunded: 'Order declined. Payment refunded',
+  }
+  const status = sessionData ? statuses[sessionData.orderStatus] : 'Order status unavailable'
+
   return (
     <div className="min-h-screen bg-slate-50">
       <div className="flex items-center justify-center min-h-screen">
         <div className="w-full max-w-md mx-4 bg-white rounded-lg shadow-md border border-slate-200 p-8 text-center">
             <CheckCircle className="w-16 h-16 text-green-500 mx-auto mb-4" />
-            <h1 className="text-2xl font-bold text-slate-900 mb-2">Order Successful!</h1>
+            <h1 className="text-2xl font-bold text-slate-900 mb-2">{status ?? 'Order Successful!'}</h1>
             <p className="text-slate-600 mb-6">
-              Thank you for your purchase. You should receive a confirmation email shortly.
+              {!status && 'Thank you for your purchase. You should receive a confirmation email shortly.'}
             </p>
 
             {sessionData && (

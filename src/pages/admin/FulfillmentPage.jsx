@@ -349,7 +349,7 @@ export function FulfillmentPage() {
                               : 'bg-[var(--admin-bg-elevated)] text-[var(--admin-text-secondary)]'
                           }`}
                         >
-                          {order.fulfillment?.fulfilled ? 'Fulfilled' : 'Open'}
+                          {order.fulfillment?.fulfilled ? 'Fulfilled' : order.fulfillmentEligibility?.eligible ? 'Ready' : 'Held'}
                         </span>
                         <span className="text-xs text-[var(--admin-text-muted)]">
                           {new Date(order.created * 1000).toLocaleString()}
@@ -551,7 +551,18 @@ export function FulfillmentPage() {
 
             <div className="p-5 border-t border-[var(--admin-border-primary)] flex justify-between items-center">
               {!selectedOrder.fulfillment?.fulfilled ? (
-                <div className="text-sm text-[var(--admin-text-secondary)]">This order is ready for fulfillment</div>
+                <div className="text-sm text-[var(--admin-text-secondary)]">
+                  {selectedOrder.fulfillmentEligibility?.eligible
+                    ? (selectedOrder.screening?.decisionSource === 'fallback' ? 'Ready for fulfillment (fallback approval)' : 'Ready for fulfillment')
+                    : ({
+                      screening_pending: 'Awaiting fraud screening',
+                      review: 'Held for Kount review',
+                      declined: 'Declined',
+                      refund_pending: 'Declined. Refund pending',
+                      refund_failed: 'Declined. Refund unresolved',
+                      refunded: 'Declined. Refunded',
+                    }[selectedOrder.fulfillmentEligibility?.reason] ?? 'Awaiting payment confirmation')}
+                </div>
               ) : (
                 <div className="inline-flex items-center gap-1 text-sm text-[var(--admin-success)] font-medium">
                   <Check className="h-4 w-4" />
@@ -567,7 +578,7 @@ export function FulfillmentPage() {
                     Print Label
                   </Button>
                 )}
-                {!selectedOrder.fulfillment?.fulfilled && (
+                {!selectedOrder.fulfillment?.fulfilled && selectedOrder.fulfillmentEligibility?.eligible && (
                   <Button onClick={() => fulfillOrder(selectedOrder.id)} size="sm">
                     Fulfill Order
                   </Button>

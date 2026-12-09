@@ -7,7 +7,8 @@ import Stripe from 'stripe'
 // Mock Stripe
 vi.mock('stripe', () => {
   const mockCheckoutSessions = {
-    list: vi.fn()
+    list: vi.fn(),
+    retrieve: vi.fn()
   }
 
   const mockPaymentIntents = {
@@ -204,6 +205,7 @@ describe('Admin Analytics Endpoints', () => {
   describe('POST /api/admin/analytics/orders/:orderId/fulfill', () => {
     it('should mark an order as fulfilled', async () => {
       const orderId = 'cs_test123'
+      mockStripe.checkout.sessions.retrieve.mockResolvedValue({ id: orderId, payment_status: 'paid' })
 
       const request = createTestRequest(`/api/admin/analytics/orders/${orderId}/fulfill`, {
         method: 'POST',

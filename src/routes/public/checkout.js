@@ -2,17 +2,28 @@
 import { Hono } from 'hono'
 import { StripeService } from '../../services/StripeService.js'
 import { asyncHandler } from '../../middleware/errorHandler.js'
-import { ValidationError } from '../../utils/errors.js'
+import { APIError, ValidationError } from '../../utils/errors.js'
 import { parseJsonBody } from '../../utils/request.js'
-import { resolveSetting } from '../../services/DeveloperSettingsService.js'
+import { fraudCheckoutMetadata } from '../../config/kount.js'
+import { fraudOrders, readFraudOrder, fulfillmentEligibility } from '../../services/FraudOrders.js'
+import { getFraudSettings, resolveSetting } from '../../services/DeveloperSettingsService.js'
 import { getKVNamespace } from '../../utils/kv.js'
 import { CART_MAX_ITEMS, CART_MAX_ITEM_QUANTITY } from '../../config/index.js'
 
 const router = new Hono()
 
+async function checkoutMetadata(env, body) {
+  const config = await getFraudSettings(getKVNamespace(env), env)
+  if (config.enabled && (!fraudOrders(env) || !config.stripeWebhookSecret)) {
+    throw new APIError('Checkout screening is temporarily unavailable.', 503)
+  }
+  return fraudCheckoutMetadata(config, body)
+}
+
 // Create checkout session (single item)
 router.post('/create-checkout-session', asyncHandler(async (c) => {
-  const { priceId } = await parseJsonBody(c)
+  const body = await parseJsonBody(c)
+  const { priceId } = body
   
   // Validate and trim priceId
   if (!priceId || typeof priceId !== 'string') {
@@ -39,13 +50,14 @@ router.post('/create-checkout-session', asyncHandler(async (c) => {
     await resolveSetting(getKVNamespace(c.env), c.env, 'STRIPE_SECRET_KEY'),
     await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
   )
-  const session = await stripeService.createCheckoutSession(trimmedPriceId)
+  const session = await stripeService.createCheckoutSession(trimmedPriceId, await checkoutMetadata(c.env, body))
   return c.json({ sessionId: session.id, url: session.url })
 }))
 
 // Create cart checkout session
 router.post('/create-cart-checkout-session', asyncHandler(async (c) => {
-  const { items } = await parseJsonBody(c)
+  const body = await parseJsonBody(c)
+  const { items } = body
   
   // Validate items array
   if (!items || !Array.isArray(items) || items.length === 0) {
@@ -94,7 +106,7 @@ router.post('/create-cart-checkout-session', asyncHandler(async (c) => {
     await resolveSetting(getKVNamespace(c.env), c.env, 'STRIPE_SECRET_KEY'),
     await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
   )
-  const session = await stripeService.createCartCheckoutSession(normalizedItems)
+  const session = await stripeService.createCartCheckoutSession(normalizedItems, await checkoutMetadata(c.env, body))
   return c.json({ sessionId: session.id, url: session.url })
 }))
 
@@ -123,8 +135,17 @@ router.get('/checkout-session/:sessionId', asyncHandler(async (c) => {
     await resolveSetting(getKVNamespace(c.env), c.env, 'STRIPE_SECRET_KEY'),
     await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
   )
-  const session = await stripeService.getCheckoutSession(trimmedSessionId)
-  return c.json(session)
+  const session = await stripeService.getCheckoutSession(trimmedSessionId, { includeScreening: true })
+  const config = await getFraudSettings(getKVNamespace(c.env), c.env)
+  const order = await readFraudOrder(c.env, trimmedSessionId)
+  if (config.enabled || session.screeningRequired || order) {
+    const gate = fulfillmentEligibility(order, true, session.payment_status === 'paid')
+    session.orderStatus = gate.eligible ? 'confirmed'
+      : (order?.review === 'DECLINE' || order?.decision === 'DECLINE') ? order.paymentState
+        : gate.reason === 'review' ? 'review' : 'processing'
+  }
+  const { screeningRequired: _internal, ...publicSession } = session
+  return c.json(publicSession)
 }))
 
 export default router

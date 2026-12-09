@@ -27,8 +27,8 @@ When you create a product in OpenShop:
 
 OpenShop supports two types of checkout:
 
-1. **Single Item Checkout** - Direct checkout from product page
-2. **Cart Checkout** - Multi-item checkout from shopping cart
+1. **Single Item Checkout** — Direct Buy Now from a ProductCard without variants
+2. **Cart Checkout** — Shopping cart and Product Page Buy Now, including variant selection
 
 Both create secure Stripe Checkout Sessions that handle payment processing.
 
@@ -87,30 +87,14 @@ product once. A product still carrying placeholder ids is created in Stripe
 on that save, and its real product and price ids are written back to KV.
 Products created after the key is set behave normally.
 
-## Webhook Setup (Optional)
+## Webhook setup
 
-Webhooks allow you to track order completion and payment events in real-time.
-
-### Setting Up Webhooks
-
-1. **Stripe Dashboard** → **Developers** → **Webhooks**
-2. **Add Endpoint**: `https://your-project.workers.dev/api/stripe-webhook`
-3. **Select Events**:
-   - `checkout.session.completed` - Fired when a checkout session is completed
-   - `payment_intent.succeeded` - Fired when a payment is successfully processed
-
-### Webhook Security
-
-Stripe webhooks include a signature that verifies the request came from Stripe. OpenShop validates this signature to ensure webhook security.
-
-### Handling Webhook Events
-
-You can extend OpenShop to handle webhook events by modifying the webhook handler in `src/routes/public/checkout.js`. Common use cases:
-
-- Update order status in your system
-- Send confirmation emails
-- Update inventory
-- Trigger fulfillment processes
+The Stripe webhook processor is in `src/routes/webhooks/stripe.js` at
+`POST /api/stripe-webhook`. Stores using Kount screening must register it
+and configure `STRIPE_WEBHOOK_SECRET`. The [Kount POC guide](KOUNT.md)
+lists the events, signing setup, and recovery configuration. Stores with
+screening disabled can continue using hosted Checkout without webhook
+registration.
 
 ## Payment Flow
 

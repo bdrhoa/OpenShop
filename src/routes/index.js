@@ -5,6 +5,10 @@ import { Hono } from 'hono'
 import productsRouter from './public/products.js'
 import collectionsRouter from './public/collections.js'
 import storefrontRouter from './public/storefront.js'
+import { KOUNT_WEBHOOK_PATH, STRIPE_WEBHOOK_PATH } from '../config/kount.js'
+import stripeWebhookRouter from './webhooks/stripe.js'
+import kountWebhookRouter from './webhooks/kount.js'
+import kountRouter from './public/kount.js'
 import checkoutRouter from './public/checkout.js'
 import imageProxyRouter from './public/imageProxy.js'
 import storeSettingsRouter, { contactEmailRouter } from './public/storeSettings.js'
@@ -59,6 +63,9 @@ export function registerRoutes(app) {
   app.route('/api/products', productsRouter)
   app.route('/api/collections', collectionsRouter)
   app.route('/api/storefront', storefrontRouter)
+  app.route(STRIPE_WEBHOOK_PATH, stripeWebhookRouter)
+  app.route(KOUNT_WEBHOOK_PATH, kountWebhookRouter)
+  app.route('/api/kount', kountRouter)
   app.route('/api', checkoutRouter) // /api/create-checkout-session, etc.
   app.route('/api/image-proxy', imageProxyRouter)
   app.route('/api/store-settings', storeSettingsRouter)
