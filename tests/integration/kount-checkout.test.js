@@ -303,6 +303,28 @@ describe('Hosted Checkout fraud integration', () => {
     })
   })
 
+  it('defaults to screening for a store with Kount credentials', async () => {
+    delete env.KOUNT_ENABLED
+    const config = await (await call('/api/kount/ddc-config')).json()
+    expect(config).toMatchObject({ enabled: true, clientId: env.KOUNT_CLIENT_ID })
+    const settings = await (await admin('/api/admin/developer-settings')).json()
+    expect(settings.fields.find(field => field.key === 'KOUNT_ENABLED')).toMatchObject({ value: 'true', source: 'default' })
+    await createAndCapture()
+    await object.alarm()
+    expect(requests.filter(r => r.url.searchParams.get('riskInquiry') === 'true')).toHaveLength(1)
+  })
+
+  it('preserves checkout in a store without Kount credentials', async () => {
+    delete env.KOUNT_ENABLED
+    delete env.KOUNT_API_KEY
+    delete env.KOUNT_CLIENT_ID
+    delete env.STRIPE_WEBHOOK_SECRET
+    const config = await (await call('/api/kount/ddc-config')).json()
+    expect(config).toMatchObject({ enabled: false, clientId: '' })
+    expect((await call(checkout, 'POST', { priceId: 'price_1' })).status).toBe(200)
+    expect(stripe.checkout.sessions.create.mock.lastCall[0]).not.toHaveProperty('payment_intent_data')
+  })
+
   it('preserves ordinary checkout and requires a paid Stripe session for fulfillment when disabled', async () => {
     env.KOUNT_ENABLED = 'false'
     session.metadata = {}

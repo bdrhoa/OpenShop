@@ -9,7 +9,7 @@ const environments = {
 }
 
 export const fraudSettings = [
-  { key: 'KOUNT_ENABLED', label: 'Enable Kount screening', defaultValue: 'false', choices: ['false', 'true'] },
+  { key: 'KOUNT_ENABLED', label: 'Enable Kount screening', defaultValue: 'true', choices: ['false', 'true'] },
   { key: 'KOUNT_ENVIRONMENT', label: 'Kount environment', defaultValue: 'SANDBOX', choices: Object.keys(environments) },
   { key: 'KOUNT_CLIENT_ID', label: 'Kount client ID' },
   { key: 'KOUNT_API_KEY', label: 'Kount API key', secret: true },
@@ -34,7 +34,7 @@ export function parseFraudSettings(stored, env) {
   }
   return {
     ...environments[settings.KOUNT_ENVIRONMENT],
-    enabled: settings.KOUNT_ENABLED === 'true',
+    enabled: settings.KOUNT_ENABLED === 'true' && Boolean(settings.KOUNT_CLIENT_ID && settings.KOUNT_API_KEY),
     environment: settings.KOUNT_ENVIRONMENT,
     clientId: settings.KOUNT_CLIENT_ID,
     apiKey: settings.KOUNT_API_KEY,

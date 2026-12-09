@@ -37,7 +37,7 @@ Developer Settings is the existing admin screen. `GET/PUT /api/admin/developer-s
 
 | Name | Purpose |
 | --- | --- |
-| `KOUNT_ENABLED` | `false` by default. `true` enables screening and requires the durable binding plus Stripe signing secret and a valid site URL before creating checkout. Account-level Stripe delivery is scoped to marked checkouts owned by the site. Existing Stripe Sessions marked for screening remain gated if this switch is turned off. |
+| `KOUNT_ENABLED` | `true` by default. Screening activates when both Kount client ID and API key are configured. Screened checkout also requires the durable binding, Stripe signing secret, and a valid site URL. Set `false` to opt out. Account-level Stripe delivery is scoped to marked checkouts owned by the site. Existing Stripe Sessions marked for screening remain gated if this switch is turned off. |
 | `KOUNT_ENVIRONMENT` | `SANDBOX` default selects `https://login-uat.equifax.com/as/token`, `https://api-sandbox.kount.com/commerce/v2/orders`, and DDC `TEST`. `PRODUCTION` selects `https://login.equifax.com/as/token`, `https://api.kount.com/commerce/v2/orders`, and DDC `PROD`. |
 | `KOUNT_CLIENT_ID`, `KOUNT_API_KEY`, `KOUNT_CHANNEL` | Portal client ID, portal Basic API key, and optional tenant channel. Enter the key value without the `Basic` prefix. |
 | `KOUNT_MAX_RETRIES`, `KOUNT_FALLBACK_DECISION` | Additional attempts `0` through `3` inclusive, default `2`. Fallback defaults to `APPROVE`; `DECLINE` is also supported. It applies to evaluation only, with `decisionSource=fallback` and a stored reason. |

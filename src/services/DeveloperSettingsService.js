@@ -82,7 +82,7 @@ export class DeveloperSettingsService {
         secret: Boolean(field.secret),
         isPassword: Boolean(field.password),
         configured: inKv || inEnv,
-        source: inKv ? 'settings' : (inEnv ? 'environment' : 'unset'),
+        source: inKv ? 'settings' : inEnv ? 'environment' : field.defaultValue !== undefined ? 'default' : 'unset',
         // Non-secret values are safe to show so they can be edited in place.
         choices: field.choices,
         value: field.secret ? undefined : (stored[field.key] ?? env[field.key] ?? field.defaultValue ?? ''),

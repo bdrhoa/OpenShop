@@ -183,6 +183,7 @@ export function DeveloperSettingsPage() {
             <p className="mt-1 text-xs text-[var(--admin-text-muted)]">
               {field.source === 'settings' && 'Set here.'}
               {field.source === 'environment' && 'Currently from the Worker environment.'}
+              {field.source === 'default' && 'Using the default.'}
               {field.source === 'unset' && 'Not configured.'}
             </p>
           </div>
