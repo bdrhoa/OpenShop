@@ -46,7 +46,7 @@ export function parseFraudSettings(stored, env) {
   }
 }
 
-const deviceStatuses = ['collected', 'timeout', 'failed', 'unavailable', 'disabled']
+const deviceStatuses = ['collected', 'timeout', 'failed', 'unavailable', 'disabled', 'skipped']
 
 export function fraudSiteOrigin(url) {
   try {

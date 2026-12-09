@@ -3,7 +3,6 @@ import { KOUNT_DDC_MAX_WAIT_MS } from '../config/kount.js'
 export const KOUNT_SESSION_STORAGE_KEY = 'openshop.kount.deviceSessionId'
 
 let collection
-let startedId
 
 function deviceSessionId(environment) {
   const fresh = crypto.randomUUID().replaceAll('-', '')
@@ -24,10 +23,12 @@ function deviceSessionId(environment) {
   return fresh
 }
 
-async function collect() {
+async function collect(attempt) {
   let config
   try {
-    const response = await fetch('/api/kount/ddc-config', { signal: AbortSignal.timeout(2000) })
+    const response = await fetch('/api/kount/ddc-config', {
+      cache: 'no-store', signal: AbortSignal.timeout(2000),
+    })
     if (response.ok) config = await response.json()
   } catch {
     return { kountDdcStatus: 'unavailable' }
@@ -46,24 +47,33 @@ async function collect() {
         resolve(result)
       }
       try {
-        const collector = sdk({
+        const previousFrame = document.getElementById('ibody')
+        let skipped = false
+        attempt.sdk = sdk({
           clientID: config.clientId,
           environment: config.environment,
           isSinglePageApp: true,
           callbacks: {
             'collect-begin': (event) => {
-              if (event.SessionID === id && document.getElementById('ibody')) startedId = id
+              if (event.SessionID !== id) return
+              const frame = document.getElementById('ibody')
+              if (frame && frame !== previousFrame) attempt.startedId = id
+              else skipped = true
             },
             'collect-end': (event) => {
-              if (startedId === id && event.SessionID === id) {
+              if (attempt.startedId === id && event.SessionID === id) {
                 finish({ kountSessionId: id, kountDdcStatus: 'collected' })
+              } else if (skipped && event.SessionID === id) {
+                // The SDK emits both callbacks without an iframe when the
+                // collector configuration skips collection for this session.
+                finish({ kountDdcStatus: 'skipped' })
               } else {
                 finish({ kountDdcStatus: 'failed' })
               }
             },
           },
         }, id)
-        if (!collector) finish({ kountDdcStatus: 'failed' })
+        if (!attempt.sdk) finish({ kountDdcStatus: 'failed' })
       } catch {
         finish({ kountDdcStatus: 'failed' })
       }
@@ -73,21 +83,38 @@ async function collect() {
   }
 }
 
+function startCollectionAttempt() {
+  const attempt = {}
+  attempt.result = collect(attempt).then(result => {
+    attempt.status = result.kountDdcStatus
+    return result
+  })
+  return attempt
+}
+
 export function startKountDeviceCollection() {
-  collection ??= collect()
-  return collection
+  collection ??= startCollectionAttempt()
+  return collection.result
 }
 
 export async function getCheckoutDeviceFields() {
+  if (['disabled', 'unavailable', 'failed'].includes(collection?.status)) {
+    // A tab can outlive a settings change or a transient collector failure.
+    // Dispose of the old SDK's scheduled collection before starting again.
+    clearTimeout(collection.sdk?.orchestrateTimeoutId)
+    collection = startCollectionAttempt()
+  }
+  const result = startKountDeviceCollection()
+  const attempt = collection
   let timer
   const deadline = new Promise(resolve => {
     timer = setTimeout(() => resolve({
       kountDdcStatus: 'timeout',
-      ...(startedId ? { kountSessionId: startedId } : {}),
+      ...(attempt.startedId ? { kountSessionId: attempt.startedId } : {}),
     }), KOUNT_DDC_MAX_WAIT_MS)
   })
   try {
-    return await Promise.race([startKountDeviceCollection(), deadline])
+    return await Promise.race([result, deadline])
   } finally {
     clearTimeout(timer)
   }

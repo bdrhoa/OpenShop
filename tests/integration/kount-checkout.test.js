@@ -330,6 +330,17 @@ describe('Hosted Checkout fraud integration', () => {
     })
   })
 
+  it('keeps an SDK collection skip distinguishable from failure in Stripe metadata', async () => {
+    const response = await call(checkout, 'POST', {
+      priceId: 'price_1', kountDdcStatus: 'skipped', kountSessionId: deviceId,
+    })
+    expect(response.status).toBe(200)
+    const request = stripe.checkout.sessions.create.mock.lastCall[0]
+    expect(request.metadata.kount_ddc_status).toBe('skipped')
+    expect(request.metadata).not.toHaveProperty('kount_session_id')
+    expect(request.payment_intent_data.metadata.kount_ddc_status).toBe('skipped')
+  })
+
   it('defaults to screening for a store with Kount credentials', async () => {
     delete env.KOUNT_ENABLED
     const config = await (await call('/api/kount/ddc-config')).json()

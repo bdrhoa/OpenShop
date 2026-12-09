@@ -22,6 +22,8 @@ async function scenario(path, action, expectedRoute, collectorMode = 'complete')
   const page = await context.newPage()
   const collectorIds = new Set()
   const submissions = []
+  let configReads = 0
+  let frameRequests = 0
   try {
     await context.route('**/*', async route => {
       const url = new URL(route.request().url())
@@ -40,16 +42,22 @@ async function scenario(path, action, expectedRoute, collectorMode = 'complete')
         if (url.pathname === '/cs/config') {
           return route.fulfill({
             headers: cors,
-            json: { collection: { collect: collectorMode !== 'failed', feature_flags: {
+            json: { collection: { collect: collectorMode !== 'skipped', feature_flags: {
               browser: true, app: true, battery: true, exp: true, page: true, ui: true, passLoc: false,
             } } },
           })
         }
-        if (url.pathname === '/logo.htm' && collectorMode === 'complete') {
-          return route.fulfill({
-            contentType: 'text/html',
-            body: `<script>parent.postMessage(JSON.stringify({event:'collect-end',params:{s:new URL(location.href).searchParams.get('s')}}),${JSON.stringify(shop)})</script>`,
-          })
+        if (url.pathname === '/logo.htm') {
+          frameRequests++
+          if (collectorMode !== 'timeout') {
+            const accepted = collectorMode !== 'failed' && (collectorMode !== 'recover-failed' || frameRequests > 1)
+            return route.fulfill({
+              contentType: 'text/html',
+              body: `<script>parent.postMessage(JSON.stringify({event:'collect-end',params:{s:${
+                accepted ? "new URL(location.href).searchParams.get('s')" : "'unmatched-session'"
+              }}}),${JSON.stringify(shop)})</script>`,
+            })
+          }
         }
         return route.fulfill({ headers: { 'Access-Control-Allow-Origin': shop }, body: '' })
       }
@@ -57,7 +65,11 @@ async function scenario(path, action, expectedRoute, collectorMode = 'complete')
       if (url.origin !== shop) return route.abort()
       if (url.pathname.startsWith('/api/')) {
         let data = {}
-        if (url.pathname === '/api/kount/ddc-config') data = { enabled: collectorMode !== 'disabled', clientId: 'client_synthetic', environment: 'TEST' }
+        if (url.pathname === '/api/kount/ddc-config') {
+          configReads++
+          data = { enabled: collectorMode !== 'disabled' && (collectorMode !== 'recover-disabled' || configReads > 1),
+            clientId: 'client_synthetic', environment: 'TEST' }
+        }
         if (url.pathname === '/api/payments-status') data = { paymentsEnabled: true }
         if (url.pathname === '/api/collections') data = []
         if (url.pathname === '/api/products/kount-test') data = product
@@ -73,20 +85,31 @@ async function scenario(path, action, expectedRoute, collectorMode = 'complete')
       const contentType = asset.endsWith('.js') ? 'application/javascript' : asset.endsWith('.css') ? 'text/css' : 'text/html'
       return route.fulfill({ headers, contentType, body: await readFile(`dist${asset}`) })
     })
+    const configReady = page.waitForResponse(response => new URL(response.url()).pathname === '/api/kount/ddc-config')
+    const firstFrame = collectorMode === 'recover-failed' ?
+      page.waitForResponse(response => new URL(response.url()).pathname === '/logo.htm') : null
     await page.goto(shop + path)
+    await configReady
+    if (firstFrame) {
+      // Let the first collector response finish before using the same tab.
+      await firstFrame
+      await page.waitForLoadState('networkidle')
+    }
     await action(page)
     await page.waitForURL('https://checkout.example.test/test')
     assert.equal(submissions.length, 1)
     const [submission] = submissions
     assert.equal(submission.route, expectedRoute)
-    if (collectorMode === 'complete' || collectorMode === 'timeout') {
-      assert.equal(submission.data.kountDdcStatus, collectorMode === 'complete' ? 'collected' : 'timeout')
+    if (['complete', 'timeout', 'recover-disabled', 'recover-failed'].includes(collectorMode)) {
+      assert.equal(submission.data.kountDdcStatus, collectorMode === 'timeout' ? 'timeout' : 'collected')
       assert.match(submission.data.kountSessionId, /^[a-f0-9]{32}$/)
       assert.deepEqual([...collectorIds], [submission.data.kountSessionId])
     } else {
       assert.equal(submission.data.kountDdcStatus, collectorMode)
       assert.ok(!('kountSessionId' in submission.data))
     }
+    if (collectorMode === 'skipped') assert.equal(frameRequests, 0)
+    if (collectorMode.startsWith('recover-')) assert.equal(configReads, 2)
     const { items, priceId } = submission.data
     assert.equal(priceId ?? items[0].stripePriceId ?? items[0].priceId, product.stripePriceId)
     console.log(`${path} -> ${submission.route} (${submission.data.kountDdcStatus})`)
@@ -110,6 +133,9 @@ try {
   await scenario('/products/kount-test', buy, '/api/create-cart-checkout-session', 'failed')
   await scenario('/products/kount-test', buy, '/api/create-cart-checkout-session', 'disabled')
   await scenario('/products/kount-test', buy, '/api/create-cart-checkout-session', 'timeout')
+  await scenario('/products/kount-test', buy, '/api/create-cart-checkout-session', 'recover-disabled')
+  await scenario('/products/kount-test', buy, '/api/create-cart-checkout-session', 'recover-failed')
+  await scenario('/products/kount-test', buy, '/api/create-cart-checkout-session', 'skipped')
 } finally {
   await browser.close()
 }
