@@ -24,6 +24,7 @@ async function scenario(path, action, expectedRoute, collectorMode = 'complete')
   const submissions = []
   let configReads = 0
   let frameRequests = 0
+  const repeat = ['repeat-checkout', 'repeat-changed-client'].includes(collectorMode)
   try {
     await context.route('**/*', async route => {
       const url = new URL(route.request().url())
@@ -42,7 +43,7 @@ async function scenario(path, action, expectedRoute, collectorMode = 'complete')
         if (url.pathname === '/cs/config') {
           return route.fulfill({
             headers: cors,
-            json: { collection: { collect: collectorMode !== 'skipped', feature_flags: {
+            json: { collection: { collect: collectorMode !== 'skipped' && (!repeat || submissions.length === 0), feature_flags: {
               browser: true, app: true, battery: true, exp: true, page: true, ui: true, passLoc: false,
             } } },
           })
@@ -68,7 +69,8 @@ async function scenario(path, action, expectedRoute, collectorMode = 'complete')
         if (url.pathname === '/api/kount/ddc-config') {
           configReads++
           data = { enabled: collectorMode !== 'disabled' && (collectorMode !== 'recover-disabled' || configReads > 1),
-            clientId: 'client_synthetic', environment: 'TEST' }
+            clientId: collectorMode === 'repeat-changed-client' && submissions.length > 0
+              ? 'client_synthetic_changed' : 'client_synthetic', environment: 'TEST' }
         }
         if (url.pathname === '/api/payments-status') data = { paymentsEnabled: true }
         if (url.pathname === '/api/collections') data = []
@@ -100,7 +102,7 @@ async function scenario(path, action, expectedRoute, collectorMode = 'complete')
     assert.equal(submissions.length, 1)
     const [submission] = submissions
     assert.equal(submission.route, expectedRoute)
-    if (['complete', 'timeout', 'recover-disabled', 'recover-failed'].includes(collectorMode)) {
+    if ((['complete', 'timeout', 'recover-disabled', 'recover-failed'].includes(collectorMode) || repeat)) {
       assert.equal(submission.data.kountDdcStatus, collectorMode === 'timeout' ? 'timeout' : 'collected')
       assert.match(submission.data.kountSessionId, /^[a-f0-9]{32}$/)
       assert.deepEqual([...collectorIds], [submission.data.kountSessionId])
@@ -112,7 +114,26 @@ async function scenario(path, action, expectedRoute, collectorMode = 'complete')
     if (collectorMode.startsWith('recover-')) assert.equal(configReads, 2)
     const { items, priceId } = submission.data
     assert.equal(priceId ?? items[0].stripePriceId ?? items[0].priceId, product.stripePriceId)
-    console.log(`${path} -> ${submission.route} (${submission.data.kountDdcStatus})`)
+    if (repeat) {
+      // Return from hosted Checkout in the same tab, then use Cart.
+      await page.goto(shop + '/products/kount-test')
+      await cartBuy(page)
+      await page.waitForURL('https://checkout.example.test/test')
+      assert.equal(submissions.length, 2)
+      const [, followup] = submissions
+      assert.equal(followup.route, '/api/create-cart-checkout-session')
+      assert.equal(frameRequests, 1)
+      if (collectorMode === 'repeat-changed-client') {
+        assert.equal(followup.data.kountDdcStatus, 'skipped')
+        assert.ok(!('kountSessionId' in followup.data))
+      } else {
+        assert.equal(followup.data.kountDdcStatus, 'reused')
+        assert.equal(followup.data.kountSessionId, submission.data.kountSessionId)
+      }
+      console.log(`Buy Now followed by Cart in one tab (${followup.data.kountDdcStatus})`)
+    } else {
+      console.log(`${path} -> ${submission.route} (${submission.data.kountDdcStatus})`)
+    }
     return submission.data.kountSessionId
   } finally {
     await context.close()
@@ -136,6 +157,8 @@ try {
   await scenario('/products/kount-test', buy, '/api/create-cart-checkout-session', 'recover-disabled')
   await scenario('/products/kount-test', buy, '/api/create-cart-checkout-session', 'recover-failed')
   await scenario('/products/kount-test', buy, '/api/create-cart-checkout-session', 'skipped')
+  await scenario('/collections/kount-test', buy, '/api/create-checkout-session', 'repeat-checkout')
+  await scenario('/collections/kount-test', buy, '/api/create-checkout-session', 'repeat-changed-client')
 } finally {
   await browser.close()
 }

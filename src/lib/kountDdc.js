@@ -23,6 +23,22 @@ function deviceSessionId(environment) {
   return fresh
 }
 
+function readCompletedId(key) {
+  try {
+    return window.sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function rememberCompletedId(key, id) {
+  try {
+    window.sessionStorage.setItem(key, id)
+  } catch {
+    // Collection can still be handed off for this page without tab storage.
+  }
+}
+
 async function collect(attempt) {
   let config
   try {
@@ -38,6 +54,7 @@ async function collect(attempt) {
   if (!config.clientId) return { kountDdcStatus: 'unavailable' }
 
   const id = deviceSessionId(config.environment)
+  const completedKey = `${KOUNT_SESSION_STORAGE_KEY}.${config.environment}.${config.clientId}.completed`
   try {
     const { default: sdk } = await import('@kount/kount-web-client-sdk')
     return await new Promise(resolve => {
@@ -62,11 +79,14 @@ async function collect(attempt) {
             },
             'collect-end': (event) => {
               if (attempt.startedId === id && event.SessionID === id) {
+                rememberCompletedId(completedKey, id)
                 finish({ kountSessionId: id, kountDdcStatus: 'collected' })
               } else if (skipped && event.SessionID === id) {
                 // The SDK emits both callbacks without an iframe when the
                 // collector configuration skips collection for this session.
-                finish({ kountDdcStatus: 'skipped' })
+                finish(readCompletedId(completedKey) === id
+                  ? { kountSessionId: id, kountDdcStatus: 'reused' }
+                  : { kountDdcStatus: 'skipped' })
               } else {
                 finish({ kountDdcStatus: 'failed' })
               }

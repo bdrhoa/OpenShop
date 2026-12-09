@@ -46,7 +46,7 @@ export function parseFraudSettings(stored, env) {
   }
 }
 
-const deviceStatuses = ['collected', 'timeout', 'failed', 'unavailable', 'disabled', 'skipped']
+const deviceStatuses = ['collected', 'reused', 'timeout', 'failed', 'unavailable', 'disabled', 'skipped']
 
 export function fraudSiteOrigin(url) {
   try {
@@ -60,13 +60,14 @@ export function fraudSiteOrigin(url) {
 export function fraudCheckoutMetadata(config, body, siteOrigin) {
   if (!config.enabled) return {}
   const status = deviceStatuses.includes(body.kountDdcStatus) ? body.kountDdcStatus : 'missing'
-  const hasId = ['collected', 'timeout'].includes(status)
+  const completed = status === 'collected' || status === 'reused'
+  const hasId = (completed || status === 'timeout')
     && typeof body.kountSessionId === 'string' && /^[a-f0-9]{32}$/.test(body.kountSessionId)
   return {
     openshop_fraud: 'kount',
     openshop_fraud_site: siteOrigin,
     kount_environment: config.environment,
-    kount_ddc_status: !hasId && status === 'collected' ? 'missing' : status,
+    kount_ddc_status: !hasId && completed ? 'missing' : status,
     ...(hasId ? { kount_session_id: body.kountSessionId } : {}),
   }
 }

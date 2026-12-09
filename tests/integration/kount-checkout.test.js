@@ -341,6 +341,22 @@ describe('Hosted Checkout fraud integration', () => {
     expect(request.payment_intent_data.metadata.kount_ddc_status).toBe('skipped')
   })
 
+  it('passes a previously collected session ID through Cart, Stripe, and evaluation', async () => {
+    const response = await call(cart, 'POST', {
+      items: [{ stripePriceId: 'price_1', quantity: 1 }],
+      kountDdcStatus: 'reused', kountSessionId: deviceId,
+    })
+    expect(response.status).toBe(200)
+    const request = stripe.checkout.sessions.create.mock.lastCall[0]
+    expect(request.metadata).toMatchObject({ kount_ddc_status: 'reused', kount_session_id: deviceId })
+    expect(request.payment_intent_data.metadata.kount_session_id).toBe(deviceId)
+    session.metadata = request.metadata
+    expect((await stripeEvent('checkout.session.completed', session)).status).toBe(200)
+    await object.alarm()
+    const evaluation = requests.find(item => item.url.searchParams.get('riskInquiry') === 'true')
+    expect(evaluation.payload.deviceSessionId).toBe(deviceId)
+  })
+
   it('defaults to screening for a store with Kount credentials', async () => {
     delete env.KOUNT_ENABLED
     const config = await (await call('/api/kount/ddc-config')).json()
