@@ -192,6 +192,33 @@ describe('Hosted Checkout fraud integration', () => {
     expect(await (await stripeEvent('checkout.session.completed', session)).json()).toMatchObject({ duplicate: true })
   })
 
+  it('acknowledges an unsigned Portal Test Ping without a public key', async () => {
+    delete env.KOUNT_WEBHOOK_PUBLIC_KEY
+    const response = await call('/api/kount-webhook', 'POST', { eventType: 'Webhook.TestPing' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ received: true, outcome: 'test_ping' })
+    expect(requests).toHaveLength(0)
+  })
+
+  it('keeps Portal Test Ping separate from signed order changes', async () => {
+    await createAndCapture()
+    await object.alarm()
+    const webhook = '/api/kount-webhook'
+    const ping = { eventType: 'Webhook.TestPing', eventId: 'synthetic-review-APPROVE-' + id }
+    const change = { eventType: 'Order.StatusChange', fieldName: 'status', newValue: 'APPROVE',
+      kountOrderId: 'ko_synthetic', merchantOrderId: id }
+    expect((await call(webhook, 'POST', ping)).status).toBe(200)
+    for (const spoof of [change, { ...change, eventType: 'Order.TestPingInjected' },
+      { ...change, eventType: 'Webhook.TestPing' }]) {
+      expect((await call(webhook, 'POST', spoof)).status).toBe(401)
+    }
+    expect((await call(webhook, 'POST', ping, { 'X-Event-Signature': 'invalid' })).status).toBe(401)
+    expect((await fulfill()).status).toBe(409)
+    expect((await reviewer('APPROVE')).status).toBe(200)
+    expect((await fulfill()).status).toBe(200)
+    expect(stripe.refunds.create).not.toHaveBeenCalled()
+  })
+
   it('screens only marked checkout sessions owned by this storefront in a shared Stripe account', async () => {
     const starts = await call(checkout, 'POST', { priceId: 'price_1' })
     expect(starts.status).toBe(200)

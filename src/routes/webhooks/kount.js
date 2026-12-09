@@ -5,15 +5,36 @@ import { deriveEventId, verifyKountWebhook } from '../../lib/kountWebhook.js'
 import { getKVNamespace } from '../../utils/kv.js'
 
 const router = new Hono()
+const portalPing = 'Webhook.TestPing'
+const orderFields = ['kountOrderId', 'orderId', 'merchantOrderId', 'fieldName', 'oldValue', 'newValue']
+
+function decodePayload(body) {
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
+}
 
 router.post('/', async (c) => {
+  const body = new Uint8Array(await c.req.arrayBuffer())
+  const signature = c.req.header('X-Event-Signature')
+  if (signature === undefined) {
+    // The Portal Test Ping only checks reachability. Return before reading
+    // settings or opening the order store, so this cannot apply a decision.
+    let ping
+    try {
+      ping = decodePayload(body)
+    } catch {
+      // A malformed unsigned request follows the normal verification path.
+    }
+    if (ping?.eventType === portalPing && !orderFields.some(field => Object.hasOwn(ping, field))) {
+      return c.json({ received: true, outcome: 'test_ping' })
+    }
+  }
+
   const config = await getFraudSettings(getKVNamespace(c.env), c.env)
   if (!config.webhookKey) return c.json({ error: 'Kount public key unavailable' }, 503)
-  const body = new Uint8Array(await c.req.arrayBuffer())
   const timestamp = c.req.header('X-Event-Timestamp')
   try {
     await verifyKountWebhook({
-      publicKey: config.webhookKey, timestamp, signature: c.req.header('X-Event-Signature'), body, nowMs: Date.now(),
+      publicKey: config.webhookKey, timestamp, signature, body, nowMs: Date.now(),
     })
   } catch (error) {
     const reason = error.reason ?? 'verification_failed'
@@ -21,7 +42,7 @@ router.post('/', async (c) => {
   }
   let payload
   try {
-    payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
+    payload = decodePayload(body)
   } catch {
     return c.json({ error: 'Invalid webhook JSON' }, 400)
   }
