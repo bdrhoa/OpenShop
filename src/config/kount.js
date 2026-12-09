@@ -48,13 +48,23 @@ export function parseFraudSettings(stored, env) {
 
 const deviceStatuses = ['collected', 'timeout', 'failed', 'unavailable', 'disabled']
 
-export function fraudCheckoutMetadata(config, body) {
+export function fraudSiteOrigin(url) {
+  try {
+    const parsed = new URL(url)
+    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.origin : null
+  } catch {
+    return null
+  }
+}
+
+export function fraudCheckoutMetadata(config, body, siteOrigin) {
   if (!config.enabled) return {}
   const status = deviceStatuses.includes(body.kountDdcStatus) ? body.kountDdcStatus : 'missing'
   const hasId = ['collected', 'timeout'].includes(status)
     && typeof body.kountSessionId === 'string' && /^[a-f0-9]{32}$/.test(body.kountSessionId)
   return {
     openshop_fraud: 'kount',
+    openshop_fraud_site: siteOrigin,
     kount_environment: config.environment,
     kount_ddc_status: !hasId && status === 'collected' ? 'missing' : status,
     ...(hasId ? { kount_session_id: body.kountSessionId } : {}),

@@ -556,6 +556,7 @@ export function FulfillmentPage() {
                     ? (selectedOrder.screening?.decisionSource === 'fallback' ? 'Ready for fulfillment (fallback approval)' : 'Ready for fulfillment')
                     : ({
                       screening_pending: 'Awaiting fraud screening',
+                      screening_unresolved: 'Held until the Kount evaluation outcome is verified',
                       review: 'Held for Kount review',
                       declined: 'Declined',
                       refund_pending: 'Declined. Refund pending',

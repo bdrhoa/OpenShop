@@ -4,7 +4,7 @@ import { StripeService } from '../../services/StripeService.js'
 import { asyncHandler } from '../../middleware/errorHandler.js'
 import { APIError, ValidationError } from '../../utils/errors.js'
 import { parseJsonBody } from '../../utils/request.js'
-import { fraudCheckoutMetadata } from '../../config/kount.js'
+import { fraudCheckoutMetadata, fraudSiteOrigin } from '../../config/kount.js'
 import { fraudOrders, readFraudOrder, fulfillmentEligibility } from '../../services/FraudOrders.js'
 import { getFraudSettings, resolveSetting } from '../../services/DeveloperSettingsService.js'
 import { getKVNamespace } from '../../utils/kv.js'
@@ -12,12 +12,21 @@ import { CART_MAX_ITEMS, CART_MAX_ITEM_QUANTITY } from '../../config/index.js'
 
 const router = new Hono()
 
-async function checkoutMetadata(env, body) {
-  const config = await getFraudSettings(getKVNamespace(env), env)
-  if (config.enabled && (!fraudOrders(env) || !config.stripeWebhookSecret)) {
+async function checkoutContext(env, body) {
+  const kv = getKVNamespace(env)
+  const [config, stripeKey, siteUrl] = await Promise.all([
+    getFraudSettings(kv, env),
+    resolveSetting(kv, env, 'STRIPE_SECRET_KEY'),
+    resolveSetting(kv, env, 'SITE_URL'),
+  ])
+  const siteOrigin = fraudSiteOrigin(siteUrl)
+  if (config.enabled && (!fraudOrders(env) || !config.stripeWebhookSecret || !siteOrigin)) {
     throw new APIError('Checkout screening is temporarily unavailable.', 503)
   }
-  return fraudCheckoutMetadata(config, body)
+  return {
+    stripeService: new StripeService(stripeKey, siteUrl),
+    metadata: fraudCheckoutMetadata(config, body, siteOrigin),
+  }
 }
 
 // Create checkout session (single item)
@@ -46,11 +55,8 @@ router.post('/create-checkout-session', asyncHandler(async (c) => {
     throw new ValidationError('Price ID is too long')
   }
 
-  const stripeService = new StripeService(
-    await resolveSetting(getKVNamespace(c.env), c.env, 'STRIPE_SECRET_KEY'),
-    await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
-  )
-  const session = await stripeService.createCheckoutSession(trimmedPriceId, await checkoutMetadata(c.env, body))
+  const { stripeService, metadata } = await checkoutContext(c.env, body)
+  const session = await stripeService.createCheckoutSession(trimmedPriceId, metadata)
   return c.json({ sessionId: session.id, url: session.url })
 }))
 
@@ -102,11 +108,8 @@ router.post('/create-cart-checkout-session', asyncHandler(async (c) => {
     }
   })
 
-  const stripeService = new StripeService(
-    await resolveSetting(getKVNamespace(c.env), c.env, 'STRIPE_SECRET_KEY'),
-    await resolveSetting(getKVNamespace(c.env), c.env, 'SITE_URL'),
-  )
-  const session = await stripeService.createCartCheckoutSession(normalizedItems, await checkoutMetadata(c.env, body))
+  const { stripeService, metadata } = await checkoutContext(c.env, body)
+  const session = await stripeService.createCartCheckoutSession(normalizedItems, metadata)
   return c.json({ sessionId: session.id, url: session.url })
 }))
 

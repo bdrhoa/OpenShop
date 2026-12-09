@@ -12,7 +12,7 @@ if (!bundle) throw new Error('Pass the worker.js artifact from Wrangler dry-run'
 const workerCode = await readFile(bundle, 'utf8')
 const data = await mkdtemp(join(tmpdir(), 'openshop-kount-recovery-'))
 const id = 'cs_alarm'
-const metadata = { openshop_fraud: 'kount', kount_environment: 'SANDBOX', kount_ddc_status: 'missing' }
+const metadata = { openshop_fraud: 'kount', openshop_fraud_site: 'https://openshop.test', kount_environment: 'SANDBOX', kount_ddc_status: 'missing' }
 const session = {
   id, metadata, payment_status: 'paid', amount_total: 1000, currency: 'usd',
   payment_intent: { id: 'pi_alarm', status: 'succeeded', latest_charge: {

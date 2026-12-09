@@ -33,6 +33,7 @@ export async function readFraudOrder(env, id) {
 
 export function fulfillmentEligibility(order, required, paid) {
   if (!required && !order) return { eligible: paid, reason: paid ? 'paid' : 'payment_unconfirmed' }
+  if (order?.evaluationOutcome === 'unknown') return { eligible: false, reason: 'screening_unresolved' }
   if (!order?.decision) return { eligible: false, reason: 'screening_pending' }
   if (order.paymentState !== 'captured' || !paid) return { eligible: false, reason: order.paymentState }
   if (order.decision === 'DECLINE' || order.review === 'DECLINE') return { eligible: false, reason: 'declined' }
@@ -107,7 +108,7 @@ export class FraudOrders {
     } else if (event.type.startsWith('checkout.session.')) {
       const id = object.id
       const order = await this.storage.get(orderKey(id))
-      if (!order?.decision) {
+      if (!order?.decision && order?.evaluationOutcome !== 'unknown') {
         const pending = order ?? { id, paymentState: 'processing', ddcStatus: object.metadata?.kount_ddc_status ?? 'missing' }
         if (pending.recoveryError === 'capture_unconfirmed') pending.processingAttempts = 0
         await this.save(pending, Date.now(), { [marker]: true })
@@ -255,15 +256,19 @@ export class FraudOrders {
     const result = interrupted ? { reason: 'interrupted_evaluation', ambiguous: true, attempts: null }
       : await kountRequest(config, 'POST', '?riskInquiry=true', payload)
     const parsed = kountOrderResult(result.data, order.id, payment.id)
-    order.decision = parsed.decision ?? config.fallback
-    order.decisionSource = parsed.decision ? 'kount' : 'fallback'
     order.evaluationAttempts = result.attempts
     order.evaluationOutcome = result.ambiguous || (result.data !== undefined && !parsed.kountOrderId)
       ? 'unknown' : (parsed.kountOrderId ? 'confirmed' : 'rejected')
+    if (order.evaluationOutcome !== 'unknown') {
+      order.decision = parsed.decision ?? config.fallback
+      order.decisionSource = parsed.decision ? 'kount' : 'fallback'
+    }
     if (!parsed.decision) order.fallbackReason = result.reason ?? 'no_usable_decision'
     order.kountOrderId = parsed.kountOrderId
     order.kountTransactionId = parsed.kountTransactionId
-    if (order.decisionSource === 'fallback') {
+    if (order.evaluationOutcome === 'unknown') {
+      console.warn('Kount evaluation unresolved', { orderId: order.id, reason: order.fallbackReason })
+    } else if (order.decisionSource === 'fallback') {
       console.warn('Kount evaluation fallback', { orderId: order.id, reason: order.fallbackReason })
     }
     order.reporting = {
@@ -411,7 +416,7 @@ export class FraudOrders {
         const stripeKey = await resolveSetting(kv, this.env, 'STRIPE_SECRET_KEY')
         const payments = new StripeService(stripeKey, undefined, { timeout: 5000, maxNetworkRetries: 0 })
         if (payments.skipsRemoteSync) throw new Error('stripe_unavailable')
-        if (!order.decision && order.paymentState !== 'refused') {
+        if (!order.decision && order.evaluationOutcome !== 'unknown' && order.paymentState !== 'refused') {
           if (!await this.evaluate(order, config, payments.stripe)) {
             order.processingAttempts = (order.processingAttempts ?? 0) + 1
             if (order.processingAttempts < maxAttempts) next = Math.min(next, now + 60_000)

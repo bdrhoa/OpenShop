@@ -118,7 +118,7 @@ beforeEach(async () => {
   adminToken = await createAdminToken(env, env.TEST_KV)
   session = {
     id, payment_status: 'paid', status: 'complete', amount_total: 1000, currency: 'usd',
-    metadata: { openshop_fraud: 'kount' }, shipping_details: { name: 'Synthetic Buyer' },
+    metadata: { openshop_fraud: 'kount', openshop_fraud_site: new URL(env.SITE_URL).origin }, shipping_details: { name: 'Synthetic Buyer' },
     payment_intent: {
       id: intent, status: 'succeeded',
       latest_charge: { id: 'ch_synthetic', captured: true, amount_captured: 1000, payment_method_details: { card: { last4: '4321' } } },
@@ -190,6 +190,44 @@ describe('Hosted Checkout fraud integration', () => {
     })
     expect(evaluation.payload.transactions[0].payment).not.toHaveProperty('paymentToken')
     expect(await (await stripeEvent('checkout.session.completed', session)).json()).toMatchObject({ duplicate: true })
+  })
+
+  it('screens only marked checkout sessions owned by this storefront in a shared Stripe account', async () => {
+    const starts = await call(checkout, 'POST', { priceId: 'price_1' })
+    expect(starts.status).toBe(200)
+    const checkoutRequest = stripe.checkout.sessions.create.mock.lastCall[0]
+    const site = new URL(env.SITE_URL).origin
+    expect(checkoutRequest.metadata.openshop_fraud_site).toBe(site)
+    expect(checkoutRequest.payment_intent_data.metadata.openshop_fraud_site).toBe(site)
+
+    const unrelated = [
+      { ...session, id: 'cs_legacy', metadata: {}, success_url: site + '/success' },
+      { ...session, id: 'cs_foreign', metadata: { ...checkoutRequest.metadata, openshop_fraud_site: 'https://other.example.test' } },
+    ]
+    for (const item of unrelated) {
+      const response = await stripeEvent('checkout.session.completed', item, 'evt_' + item.id)
+      expect(response.status).toBe(200)
+    }
+    await object.alarm()
+    expect(requests).toHaveLength(0)
+    expect(await (await admin('/api/admin/analytics/fraud-orders/cs_legacy')).status).toBe(404)
+    expect(await (await admin('/api/admin/analytics/fraud-orders/cs_foreign')).status).toBe(404)
+
+    session.metadata = checkoutRequest.metadata
+    expect((await stripeEvent('checkout.session.completed', session, 'evt_owned')).status).toBe(200)
+    await object.alarm()
+    expect(requests.filter(r => r.url.searchParams.get('riskInquiry') === 'true')).toHaveLength(1)
+  })
+
+  it('holds a captured order with an ambiguous Kount POST, even with APPROVE fallback configured', async () => {
+    evaluationFailure = 503
+    await createAndCapture()
+    await object.alarm()
+    expect((await fulfill()).status).toBe(409)
+    const order = await (await admin('/api/admin/analytics/fraud-orders/' + id)).json()
+    expect(order).toMatchObject({ evaluationOutcome: 'unknown', paymentState: 'captured' })
+    expect(stripe.refunds.create).not.toHaveBeenCalled()
+    expect(requests.filter(r => r.url.searchParams.get('riskInquiry') === 'true')).toHaveLength(1)
   })
 
   it('releases an initial APPROVE after capture and retains the cart checkout mode and metadata', async () => {
