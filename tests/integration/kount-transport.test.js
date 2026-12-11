@@ -11,7 +11,9 @@ const settings = {
 function transport(responses) {
   const fetch = vi.fn(async () => {
     if (!responses.length) throw new Error('Unexpected provider request')
-    return responses.shift()
+    const response = responses.shift()
+    if (response instanceof Error) throw response
+    return response
   })
   vi.stubGlobal('fetch', fetch)
   return fetch
@@ -36,7 +38,7 @@ describe('Kount provider transport', () => {
     })
     expect(fetch.mock.calls[2][1].headers.Authorization).toBe('Bearer bearer_before_refresh')
     expect(fetch.mock.calls[4][1].headers.Authorization).toBe('Bearer bearer_after_refresh')
-    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    fetch.mockResolvedValueOnce(new Response(null, { status: 200 }))
     expect(await kountRequest(config, 'PATCH', '/synthetic', {})).toMatchObject({ attempts: 1, data: null })
     expect(fetch.mock.lastCall[1].headers.Authorization).toBe('Bearer bearer_after_refresh')
   })
@@ -56,10 +58,20 @@ describe('Kount provider transport', () => {
   )
 
   it('stops an ambiguous create without replaying it', async () => {
-    const fetch = transport([token('bearer_ambiguous'), Response.json({}, { status: 503 })])
+    const fetch = transport([token('bearer_ambiguous'), new TypeError('Evaluation response lost')])
     const result = await kountRequest({ ...settings, apiKey: 'synthetic_ambiguous_key' }, 'POST', '?riskInquiry=true', {})
-    expect(result).toMatchObject({ attempts: 1, reason: 'http_503', ambiguous: true })
+    expect(result).toMatchObject({ attempts: 1, reason: 'transport', ambiguous: true })
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses all configured evaluation attempts for returned 5xx responses', async () => {
+    const fetch = transport([
+      token('bearer_gateway'),
+      ...[500, 502, 503, 504].map(status => Response.json({}, { status })),
+    ])
+    const result = await kountRequest({ ...settings, apiKey: 'synthetic_gateway_key' }, 'POST', '?riskInquiry=true', {})
+    expect(result).toMatchObject({ attempts: 4, reason: 'http_504', ambiguous: false })
+    expect(fetch).toHaveBeenCalledTimes(5)
   })
 
   it('caps repeated definite failures at the configured additional attempts', async () => {

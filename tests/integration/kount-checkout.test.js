@@ -36,7 +36,7 @@ function durableStorage() {
   }
 }
 
-let env, adminToken, object, state, keys, session, evaluateAs, requests, evaluationFailure, patchFailure
+let env, adminToken, object, state, keys, session, evaluateAs, requests, evaluationFailure, patchFailure, patchReply
 const stripeSecret = 'whsec_synthetic'
 const checkout = '/api/create-checkout-session'
 const cart = '/api/create-cart-checkout-session'
@@ -133,6 +133,7 @@ beforeEach(async () => {
   evaluateAs = 'REVIEW'
   evaluationFailure = null
   patchFailure = null
+  patchReply = () => new Response(null, { status: 200 })
   requests = []
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     const parsed = new URL(url)
@@ -143,10 +144,11 @@ beforeEach(async () => {
       return Response.json({ access_token: 'synthetic_token', expires_in: 3600 })
     }
     if (parsed.searchParams.get('riskInquiry') === 'true' && evaluationFailure) {
+      if (evaluationFailure === 'response_lost') throw new TypeError('Evaluation response lost')
       return Response.json({}, { status: evaluationFailure })
     }
     if (options.method === 'PATCH' && patchFailure) return Response.json({}, { status: patchFailure })
-    if (options.method === 'PATCH') return new Response(null, { status: 204 })
+    if (options.method === 'PATCH') return patchReply(payload)
     return Response.json({ order: {
       orderId: 'ko_synthetic', merchantOrderId: payload.merchantOrderId,
       riskInquiry: [{ decision: evaluateAs }], transactions: [{ transactionId: 'kt_synthetic', merchantTransactionId: intent }],
@@ -247,7 +249,7 @@ describe('Hosted Checkout fraud integration', () => {
   })
 
   it('holds a captured order with an ambiguous Kount POST, even with APPROVE fallback configured', async () => {
-    evaluationFailure = 503
+    evaluationFailure = 'response_lost'
     await createAndCapture()
     await object.alarm()
     expect((await fulfill()).status).toBe(409)
@@ -255,6 +257,22 @@ describe('Hosted Checkout fraud integration', () => {
     expect(order).toMatchObject({ evaluationOutcome: 'unknown', paymentState: 'captured' })
     expect(stripe.refunds.create).not.toHaveBeenCalled()
     expect(requests.filter(r => r.url.searchParams.get('riskInquiry') === 'true')).toHaveLength(1)
+  })
+
+  it.each([
+    [undefined, 'APPROVE', 'captured', 200, 0],
+    ['DECLINE', 'DECLINE', 'refund_pending', 409, 1],
+  ])('applies the configured fallback after a returned 503 and zero retries (%s)', async (fallback, decision, paymentState, http, refunds) => {
+    if (fallback) env.KOUNT_FALLBACK_DECISION = fallback
+    evaluationFailure = 503
+    await createAndCapture()
+    await object.alarm()
+    expect((await fulfill()).status).toBe(http)
+    const order = await (await admin('/api/admin/analytics/fraud-orders/' + id)).json()
+    expect(order).toMatchObject({
+      decision, decisionSource: 'fallback', fallbackReason: 'http_503', evaluationAttempts: 1, paymentState,
+    })
+    expect(stripe.refunds.create).toHaveBeenCalledTimes(refunds)
   })
 
   it('releases an initial APPROVE after capture and retains the cart checkout mode and metadata', async () => {
@@ -296,6 +314,25 @@ describe('Hosted Checkout fraud integration', () => {
       .toEqual(['CAPTURED', 'REFUND_FAILED', 'REFUNDED'])
   })
 
+  it.each([
+    ['empty 200', () => new Response(null, { status: 200 }), 'confirmed', null],
+    ['200 with optional order IDs', payload => Response.json({ orderId: 'ko_synthetic', merchantOrderId: payload.merchantOrderId }), 'confirmed', null],
+    ['200 with an empty errors object', () => Response.json({ errors: {} }), 'confirmed', null],
+    ['200 with a rejection', () => Response.json({ errors: { update: 'synthetic rejection' } }), 'rejected', 'provider_rejected'],
+    ['200 with malformed JSON', () => new Response('{'), 'pending', 'invalid_response'],
+    ['200 with an unrelated order ID', () => Response.json({ orderId: 'other_order' }), 'pending', 'unconfirmed_acknowledgment'],
+  ])('tracks PATCH acknowledgment for %s', async (_label, reply, expected, reason) => {
+    evaluateAs = 'APPROVE'
+    patchReply = reply
+    await createAndCapture()
+    await object.alarm()
+    const order = await (await admin('/api/admin/analytics/fraud-orders/' + id)).json()
+    expect(order.reporting.CAPTURED.state).toBe(expected)
+    expect(order.reporting.CAPTURED.reason ?? null).toBe(reason)
+    expect(requests.filter(r => r.method === 'PATCH')).toHaveLength(1)
+    expect(stripe.refunds.create).not.toHaveBeenCalled()
+  })
+
   it('recovers reporting from a persisted alarm after recreating the processing instance', async () => {
     evaluateAs = 'APPROVE'
     patchFailure = 503
@@ -311,6 +348,8 @@ describe('Hosted Checkout fraud integration', () => {
     expect(requests.filter(r => r.url.search === '?riskInquiry=true')).toHaveLength(1)
     expect(requests.filter(r => r.method === 'PATCH')).toHaveLength(2)
     expect(await state.storage.getAlarm()).toBe(null)
+    const order = await (await admin('/api/admin/analytics/fraud-orders/' + id)).json()
+    expect(order.reporting.CAPTURED.state).toBe('confirmed')
   })
 
   it('uses attributed evaluation fallback and records missing collection without inventing an ID', async () => {

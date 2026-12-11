@@ -37,7 +37,7 @@ function start({ failReport }) {
       order: { merchantOrderId: id, orderId: 'ko_alarm', riskInquiry: { decision: 'APPROVE' }, transactions: [{ transactionId: 'kt_alarm' }] },
     })
   }
-  api.intercept({ method: 'PATCH', path: '/commerce/v2/orders/ko_alarm' }).reply(failReport ? 503 : 204, '').persist()
+  api.intercept({ method: 'PATCH', path: '/commerce/v2/orders/ko_alarm' }).reply(failReport ? 503 : 200, '').persist()
   return new Miniflare({
     modules: [
       { type: 'ESModule', path: 'test-worker.js', contents: `

@@ -357,12 +357,14 @@ export class FraudOrders {
       job.inFlight = true
       await this.save(order)
       const result = await kountRequest(config, creating ? 'POST' : 'PATCH', suffix, payload)
-      const parsed = kountOrderResult(result.data, order.id, order.paymentIntentId)
-      const acknowledged = creating ? Boolean(parsed.kountOrderId) : result.data === null
-        || (parsed.kountOrderId === order.kountOrderId && parsed.transactionStatus === status)
+      const parsed = creating ? kountOrderResult(result.data, order.id, order.paymentIntentId) : null
+      const acknowledgment = result.data?.order ?? result.data
+      const acknowledged = creating ? Boolean(parsed?.kountOrderId) : !result.reason
+        && (acknowledgment?.orderId === undefined || acknowledgment.orderId === order.kountOrderId)
+        && (acknowledgment?.merchantOrderId === undefined || acknowledgment.merchantOrderId === order.id)
       if (acknowledged) {
-        order.kountOrderId ??= parsed.kountOrderId
-        order.kountTransactionId ??= parsed.kountTransactionId
+        order.kountOrderId ??= parsed?.kountOrderId
+        order.kountTransactionId ??= parsed?.kountTransactionId
         job.state = 'confirmed'
         job.confirmedAt = Date.now()
         delete job.inFlight
@@ -389,7 +391,8 @@ export class FraudOrders {
     delete job.inFlight
     job.reason = result.reason ?? reason
     if (creating && (result.ambiguous || result.data !== undefined)) job.state = 'unknown'
-    else if (result.reason?.match(/^http_4(?!08|29)/) && !result.ambiguous) job.state = 'rejected'
+    else if (result.reason === 'provider_rejected' ||
+      (result.reason?.match(/^http_4(?!08|29)/) && !result.ambiguous)) job.state = 'rejected'
     else if (job.attempts >= maxAttempts) job.state = result.ambiguous ? 'unknown' : 'rejected'
     else job.nextAttemptAt = Math.max(Date.now() + 60_000, result.retryAt || 0)
     await this.save(order)

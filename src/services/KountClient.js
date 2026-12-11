@@ -15,6 +15,28 @@ function retryAt(value) {
   return Number.isFinite(time) ? time : 0
 }
 
+async function readPatchResponse(response) {
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => {})
+    throw new RequestError('unexpected_patch_status', { ambiguous: true })
+  }
+
+  const text = await response.text()
+  if (!text.trim()) return null
+
+  const data = JSON.parse(text)
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new RequestError('invalid_response', { ambiguous: true })
+  }
+  if (data.errors != null) {
+    if (typeof data.errors !== 'object') {
+      throw new RequestError('invalid_response', { ambiguous: true })
+    }
+    if (Object.keys(data.errors).length) throw new RequestError('provider_rejected')
+  }
+  return data
+}
+
 async function send(url, options, deadline, write = false) {
   const remaining = deadline - Date.now()
   if (remaining <= 0) throw new RequestError('deadline')
@@ -31,14 +53,18 @@ async function send(url, options, deadline, write = false) {
     throw new RequestError(`http_${status}`, {
       retry: status === 408 || status === 429 || status >= 500,
       unauthorized: status === 401,
-      ambiguous: write && (status === 408 || status >= 500),
+      // Returned Kount Commerce 5xx responses come from the Equifax
+      // upstream network before the request reaches Kount.
+      ambiguous: write && status === 408,
       retryAt: retryAt(response.headers.get('Retry-After')),
     })
   }
-  if (response.status === 204) return null
   try {
+    if (options.method === 'PATCH') return await readPatchResponse(response)
+    if (response.status === 204) return null
     return await response.json()
-  } catch {
+  } catch (error) {
+    if (error instanceof RequestError) throw error
     throw new RequestError('invalid_response', { ambiguous: write })
   }
 }
@@ -141,6 +167,5 @@ export function kountOrderResult(data, merchantOrderId, merchantTransactionId) {
     decision: decisions.length === 1 && ['APPROVE', 'DECLINE', 'REVIEW'].includes(decisions[0]) ? decisions[0] : undefined,
     kountOrderId: identifier(order.orderId) ? order.orderId : undefined,
     kountTransactionId: identifier(transaction?.transactionId) ? transaction.transactionId : undefined,
-    transactionStatus: transaction?.transactionStatus,
   }
 }
